@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>はねまわし 接続テスト（外部ページ版）</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color: #202b37; background: #f3f6f8; }
+      body { margin: 0; padding: 20px; }
+      main { max-width: 520px; margin: 0 auto; padding: 22px; background: #fff; border-radius: 14px; }
+      h1 { margin: 0 0 8px; font-size: 1.35rem; }
+      p { line-height: 1.6; }
+      label { display: block; margin-top: 18px; font-weight: 700; }
+      select, button { box-sizing: border-box; width: 100%; min-height: 48px; margin-top: 7px; padding: 10px; font: inherit; }
+      button { margin-top: 24px; border: 0; border-radius: 8px; background: #164e63; color: #fff; font-weight: 700; }
+      button:disabled { opacity: .55; }
+      #status { min-height: 1.6em; padding-top: 12px; }
+      .note { padding: 10px; background: #fff8df; border-radius: 8px; font-size: .9rem; }
+      .meta { color: #5b6b7a; font-size: .8rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>はねまわし 接続テスト</h1>
+      <p class="note">これは接続確認用のダミー画面です。実際の大会情報は入力しないでください。</p>
+      <div id="match"></div>
+      <label for="team">テストチーム</label>
+      <select id="team" disabled><option>読み込み中…</option></select>
+      <label for="player1">選手 1</label>
+      <select id="player1" disabled></select>
+      <label for="player2">選手 2</label>
+      <select id="player2" disabled></select>
+      <button id="submit" disabled>テスト送信</button>
+      <div id="status" role="status" aria-live="polite"></div>
+      <p class="meta" id="meta"></p>
+    </main>
+    <script>
+      // テスト用GASウェブアプリのURL（…/exec）。本番用のURLは入れない。
+      const GAS_URL = 'https://script.google.com/macros/s/AKfycbyt_DGk32Ltm3DI6Ugj_WK3i6m2ObuwCELWGifzNgnLMC9aJZd30q4CthdRnmd99Kwk/exec';
+      const TIMEOUT_MS = 20000;
+
+      const teamSelect = document.getElementById('team');
+      const player1Select = document.getElementById('player1');
+      const player2Select = document.getElementById('player2');
+      const submitButton = document.getElementById('submit');
+      const status = document.getElementById('status');
+      const meta = document.getElementById('meta');
+      let options;
+      // 同じ内容の再送（通信断後のやり直し）では同じIDを使い、二重記録を防ぐ。
+      let requestId = null;
+
+      // Googleのログイン情報（Cookie）を送らない。
+      // ログイン中のブラウザでも、GASからは未ログインの利用者として扱われる。
+      async function callGas(method, params, body) {
+        const url = GAS_URL + (params ? '?' + new URLSearchParams(params).toString() : '');
+        const controller = new AbortController();
+        const timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
+        const started = performance.now();
+        try {
+          const res = await fetch(url, {
+            method: method,
+            credentials: 'omit',
+            redirect: 'follow',
+            cache: 'no-store',
+            signal: controller.signal,
+            // text/plain にしてCORSの事前確認（preflight）を発生させない。
+            headers: body ? { 'Content-Type': 'text/plain;charset=utf-8' } : undefined,
+            body: body ? JSON.stringify(body) : undefined,
+          });
+          const text = await res.text();
+          let json;
+          try {
+            json = JSON.parse(text);
+          } catch (e) {
+            throw new Error('応答を読み取れません（HTTP ' + res.status + '）');
+          }
+          meta.textContent = '応答時間: ' + Math.round(performance.now() - started) + ' ms';
+          return json;
+        } catch (err) {
+          if (err.name === 'AbortError') throw new Error('時間内に応答がありません');
+          throw err;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      function newRequestId() {
+        if (window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        const hex = Array.from(bytes, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+        return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+      }
+
+      function resetSubmit() {
+        requestId = null;
+        submitButton.textContent = 'テスト送信';
+        submitButton.disabled = false;
+        status.textContent = '';
+      }
+
+      function fillPlayers() {
+        const team = options.teams.find(function (item) { return item.id === teamSelect.value; });
+        [player1Select, player2Select].forEach(function (select) {
+          select.replaceChildren();
+          team.players.forEach(function (player) {
+            const option = document.createElement('option');
+            option.value = player.id;
+            option.textContent = player.name;
+            select.appendChild(option);
+          });
+        });
+        if (player2Select.options.length > 1) player2Select.selectedIndex = 1;
+      }
+
+      teamSelect.addEventListener('change', function () { fillPlayers(); resetSubmit(); });
+      player1Select.addEventListener('change', resetSubmit);
+      player2Select.addEventListener('change', resetSubmit);
+
+      submitButton.addEventListener('click', async function () {
+        if (player1Select.value === player2Select.value) {
+          status.textContent = '別々の2名を選んでください。';
+          return;
+        }
+        if (!requestId) requestId = newRequestId();
+        submitButton.disabled = true;
+        status.textContent = '送信中…';
+        try {
+          const result = await callGas('POST', null, {
+            action: 'submit',
+            payload: {
+              matchId: options.matchId,
+              teamId: teamSelect.value,
+              player1Id: player1Select.value,
+              player2Id: player2Select.value,
+              requestId: requestId,
+            },
+          });
+          status.textContent = result.message;
+          if (result.ok) {
+            submitButton.textContent = '送信済み';
+          } else if (result.duplicate) {
+            submitButton.textContent = '送信不可';
+          } else {
+            submitButton.disabled = false;
+          }
+        } catch (err) {
+          // 失敗表示のみ。成功扱いにしない。再送時は同じIDを使う。
+          status.textContent = '送信失敗: ' + err.message + '（もう一度押すと再送します）';
+          submitButton.disabled = false;
+        }
+      });
+
+      async function init() {
+        if (GAS_URL.indexOf('PASTE_') === 0) {
+          status.textContent = 'GAS_URL が未設定です。';
+          return;
+        }
+        try {
+          const result = await callGas('GET', { action: 'options' });
+          if (!result.ok) throw new Error(result.message || '読み込みに失敗しました');
+          options = result.data;
+          document.getElementById('match').textContent = 'テスト対戦: ' + options.matchId;
+          teamSelect.replaceChildren();
+          options.teams.forEach(function (team) {
+            const option = document.createElement('option');
+            option.value = team.id;
+            option.textContent = team.name;
+            teamSelect.appendChild(option);
+          });
+          teamSelect.disabled = false;
+          fillPlayers();
+          player1Select.disabled = false;
+          player2Select.disabled = false;
+          submitButton.disabled = false;
+        } catch (err) {
+          status.textContent = '読み込み失敗: ' + err.message;
+        }
+      }
+
+      init();
+    </script>
+  </body>
+</html>
