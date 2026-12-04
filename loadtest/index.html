@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>はねまわし 負荷試験（ダミーデータ）</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color: #202b37; background: #f3f6f8; }
+      body { margin: 0; padding: 16px; }
+      main { max-width: 980px; margin: 0 auto; }
+      section { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+      h1 { font-size: 1.3rem; margin: 0 0 6px; }
+      h2 { font-size: 1.05rem; margin: 0 0 10px; }
+      .note { padding: 10px; background: #fff8df; border-radius: 8px; font-size: .9rem; }
+      .halt { padding: 10px; background: #fde2e2; border-radius: 8px; font-weight: 700; display: none; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      button { min-height: 40px; padding: 8px 14px; border: 0; border-radius: 8px; background: #164e63; color: #fff; font: inherit; font-weight: 700; }
+      button.sub { background: #5b6b7a; }
+      button.stop { background: #b42318; }
+      button:disabled { opacity: .45; }
+      table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+      th, td { border-bottom: 1px solid #e3e8ee; padding: 6px; text-align: right; white-space: nowrap; }
+      th:first-child, td:first-child { text-align: left; }
+      td.ng { color: #b42318; font-weight: 700; }
+      td.okc { color: #067647; font-weight: 700; }
+      textarea { width: 100%; box-sizing: border-box; min-height: 220px; font-family: ui-monospace, monospace; font-size: .8rem; }
+      .meta { color: #5b6b7a; font-size: .85rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h1>はねまわし 負荷試験</h1>
+        <p class="note">テスト用GAS・ダミーデータ専用。計画書（gas-poc/load-test-plan.md）の承認範囲で使う。段階6は別途承認が必要。</p>
+        <p class="meta" id="info"></p>
+        <p class="halt" id="halt"></p>
+      </section>
+
+      <section>
+        <h2>段階</h2>
+        <div class="row">
+          <button data-stage="0">0 基準値（読込5＋送信5、順番）</button>
+          <button data-stage="1">1 同時5</button>
+          <button data-stage="2">2 同時10</button>
+          <button data-stage="3">3 同時16</button>
+          <button data-stage="4">4 同時25</button>
+          <button data-stage="5">5 混合（10分）</button>
+          <button class="stop" id="stopBtn" disabled>停止</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label><input type="checkbox" id="allow6"> 段階6はユーザー承認済み</label>
+          <button data-stage="6" id="btn6" disabled>6 上限 同時35</button>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="sub" id="btn7">7 通信断：1件送信（再送は同じID）</button>
+          <button class="sub" id="btn7new">7 新しいIDにする</button>
+          <span class="meta" id="s7"></span>
+        </div>
+        <p class="meta" id="progress"></p>
+      </section>
+
+      <section>
+        <h2>結果</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>段階</th><th>件数</th><th>成功</th><th>拒否(重複)</th><th>混雑</th><th>エラー</th><th>エラー率</th>
+              <th>中央値ms</th><th>95%ms</th><th>最大ms</th><th>GAS平均ms</th><th>待ち平均ms</th><th>処理平均ms</th><th>照合</th>
+            </tr>
+          </thead>
+          <tbody id="summary"></tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>ログ（コピー用）</h2>
+        <textarea id="log" readonly></textarea>
+      </section>
+    </main>
+
+    <script>
+      // テスト用GASウェブアプリのURL（…/exec）。本番用のURLは入れない。
+      const GAS_URL = 'https://script.google.com/macros/s/AKfycbyt_DGk32Ltm3DI6Ugj_WK3i6m2ObuwCELWGifzNgnLMC9aJZd30q4CthdRnmd99Kwk/exec';
+      const DAILY_CAP = 500;          // 1日あたりの呼び出し上限（計画書）
+      const DAILY_MINUTES_CAP = 60;   // 1日あたりの試験時間の上限（目安表示）
+      const TIMEOUT_MS = 30000;
+      const STOP_ERROR_RATE = 0.2;
+      const STOP_P95_MS = 15000;
+
+      const pad = function (n) { return String(n).padStart(2, '0'); };
+      const now = new Date();
+      const today = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+      const RUN_ID = 'R' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + pad(now.getHours()) + pad(now.getMinutes())
+        + Math.random().toString(36).slice(2, 5);
+      const budgetKey = 'lt-calls-' + today;
+      const startedAt = Date.now();
+
+      const el = function (id) { return document.getElementById(id); };
+      const logBox = el('log');
+      let halted = false;
+      let running = false;
+      let abortFlag = false;
+      const attempts = {};
+
+      function used() { return Number(localStorage.getItem(budgetKey) || 0); }
+      function addUsed() { localStorage.setItem(budgetKey, String(used() + 1)); }
+      function refreshInfo() {
+        el('info').textContent = '試験ID: ' + RUN_ID + ' ／ 本日の呼び出し: ' + used() + ' / ' + DAILY_CAP
+          + ' ／ このページを開いてから ' + Math.round((Date.now() - startedAt) / 60000) + ' 分（上限の目安 ' + DAILY_MINUTES_CAP + ' 分）';
+      }
+      function log(line) { logBox.value += line + '\n'; logBox.scrollTop = logBox.scrollHeight; }
+
+      function uuid() {
+        if (crypto.randomUUID) return crypto.randomUUID();
+        const b = crypto.getRandomValues(new Uint8Array(16));
+        b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+        const h = Array.from(b, function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+        return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+      }
+
+      function teamId(n) { return 'LT-' + String(n).padStart(3, '0'); }
+
+      function matchIdFor(stage) {
+        attempts[stage] = (attempts[stage] || 0) + 1;
+        return 'LT-' + RUN_ID + '-S' + stage + '-' + attempts[stage];
+      }
+
+      // Googleのログイン情報を送らずにGASを呼ぶ。結果は必ず1件の記録として返す（例外を投げない）。
+      async function call(kind, params, body) {
+        if (used() >= DAILY_CAP) {
+          return { kind: kind, status: 'error', clientMs: 0, message: '本日の上限に達しました' };
+        }
+        addUsed();
+        const url = GAS_URL + (params ? '?' + new URLSearchParams(params).toString() : '');
+        const controller = new AbortController();
+        const timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
+        const t0 = performance.now();
+        try {
+          const res = await fetch(url, {
+            method: body ? 'POST' : 'GET',
+            credentials: 'omit',
+            redirect: 'follow',
+            cache: 'no-store',
+            signal: controller.signal,
+            headers: body ? { 'Content-Type': 'text/plain;charset=utf-8' } : undefined,
+            body: body ? JSON.stringify(body) : undefined,
+          });
+          const text = await res.text();
+          const clientMs = Math.round(performance.now() - t0);
+          let j;
+          try { j = JSON.parse(text); } catch (e) {
+            return { kind: kind, status: 'error', clientMs: clientMs, message: 'JSONでない応答 HTTP ' + res.status + ' ' + text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 120) };
+          }
+          let status = 'error';
+          if (j.ok) status = 'ok';
+          else if (j.busy) status = 'busy';
+          else if (j.duplicate) status = 'dup';
+          return {
+            kind: kind, status: status, clientMs: clientMs, serverMs: j.serverMs, lockWaitMs: j.lockWaitMs, workMs: j.workMs,
+            message: j.message || '', data: j,
+          };
+        } catch (err) {
+          return { kind: kind, status: 'error', clientMs: Math.round(performance.now() - t0), message: err.name === 'AbortError' ? 'タイムアウト' : String(err.message || err) };
+        } finally {
+          clearTimeout(timer);
+          refreshInfo();
+        }
+      }
+
+      function submit(matchId, n, requestId) {
+        const t = teamId(n);
+        return call('submit', null, {
+          action: 'lt_submit',
+          payload: { matchId: matchId, teamId: t, player1Id: t + '-P1', player2Id: t + '-P2', requestId: requestId || uuid() },
+        });
+      }
+
+      function read(matchId) {
+        return call('read', { action: 'lt_read', matchId: matchId });
+      }
+
+      function pct(arr, p) {
+        if (!arr.length) return '';
+        const s = arr.slice().sort(function (a, b) { return a - b; });
+        return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)];
+      }
+      function avg(arr) {
+        const v = arr.filter(function (x) { return typeof x === 'number'; });
+        return v.length ? Math.round(v.reduce(function (a, b) { return a + b; }, 0) / v.length) : '';
+      }
+
+      // 段階の集計と停止条件の判定。
+      function summarize(label, results, verify, opts) {
+        const c = { ok: 0, dup: 0, busy: 0, error: 0 };
+        results.forEach(function (r) { c[r.status]++; });
+        const total = results.length;
+        const errRate = total ? (c.busy + c.error) / total : 0;
+        const ms = results.filter(function (r) { return r.status !== 'error' || r.clientMs > 0; }).map(function (r) { return r.clientMs; });
+        const p95 = pct(ms, 0.95);
+        const submits = results.filter(function (r) { return r.kind === 'submit'; });
+        const reasons = [];
+        if (!(opts && opts.allowErrors) && errRate > STOP_ERROR_RATE) reasons.push('エラー率 ' + Math.round(errRate * 100) + '%');
+        if (p95 !== '' && p95 > STOP_P95_MS) reasons.push('95%値 ' + p95 + 'ms');
+        if (verify && !verify.match) reasons.push('照合NG（' + verify.text + '）');
+        if (results.some(function (r) { return /too much computer time|invoked too many times|quota|上限/i.test(r.message); })) reasons.push('利用枠系のエラー');
+
+        const tr = document.createElement('tr');
+        const cells = [
+          label, total, c.ok, c.dup, c.busy, c.error, Math.round(errRate * 100) + '%',
+          pct(ms, 0.5), p95, ms.length ? Math.max.apply(null, ms) : '',
+          avg(submits.map(function (r) { return r.serverMs; }).concat(results.filter(function (r) { return r.kind === 'read'; }).map(function (r) { return r.serverMs; }))),
+          avg(submits.map(function (r) { return r.lockWaitMs; })),
+          avg(submits.map(function (r) { return r.workMs; })),
+          verify ? verify.text : '',
+        ];
+        cells.forEach(function (v, i) {
+          const td = document.createElement('td');
+          td.textContent = v;
+          if (i === 13 && verify) td.className = verify.match ? 'okc' : 'ng';
+          if (i === 6 && reasons.length) td.className = 'ng';
+          tr.appendChild(td);
+        });
+        el('summary').appendChild(tr);
+
+        log('== ' + label + ' ' + new Date().toLocaleTimeString() + ' ==');
+        log('件数 ' + total + ' / 成功 ' + c.ok + ' / 拒否 ' + c.dup + ' / 混雑 ' + c.busy + ' / エラー ' + c.error
+          + ' / 中央値 ' + pct(ms, 0.5) + 'ms / 95% ' + p95 + 'ms / 最大 ' + (ms.length ? Math.max.apply(null, ms) : '') + 'ms'
+          + ' / 待ち平均 ' + avg(submits.map(function (r) { return r.lockWaitMs; })) + 'ms / 処理平均 ' + avg(submits.map(function (r) { return r.workMs; })) + 'ms'
+          + (verify ? ' / 照合 ' + verify.text : ''));
+        results.filter(function (r) { return r.status === 'busy' || r.status === 'error'; }).slice(0, 10).forEach(function (r) {
+          log('  - ' + r.kind + ' ' + r.status + ' ' + r.clientMs + 'ms ' + r.message);
+        });
+
+        if (reasons.length) {
+          halted = true;
+          el('halt').style.display = 'block';
+          el('halt').textContent = '停止条件に該当：' + reasons.join('、') + '。これ以上の段階は実行できません（ページを開き直すまで）。';
+          log('!! 停止条件: ' + reasons.join('、'));
+        }
+      }
+
+      async function verifyMatch(matchId, okCount) {
+        const r = await read(matchId);
+        if (r.status !== 'ok') return { match: false, text: '照合の読込失敗' };
+        const d = r.data;
+        const match = d.count === okCount && d.duplicates === 0;
+        return { match: match, text: '記録 ' + d.count + ' 件 / 成功 ' + okCount + ' 件 / 重複 ' + d.duplicates };
+      }
+
+      async function runConcurrent(stage, n, opts) {
+        const matchId = matchIdFor(stage);
+        el('progress').textContent = '段階' + stage + '：' + n + '件を同時送信中…';
+        const results = await Promise.all(Array.from({ length: n }, function (_, i) { return submit(matchId, i + 1); }));
+        const okCount = results.filter(function (r) { return r.status === 'ok'; }).length;
+        const v = await verifyMatch(matchId, okCount);
+        summarize('段階' + stage + '（同時' + n + '）', results, v, opts);
+      }
+
+      async function runStage0() {
+        const matchId = matchIdFor(0);
+        const results = [];
+        for (let i = 1; i <= 5 && !abortFlag; i++) {
+          el('progress').textContent = '段階0：読込 ' + i + '/5';
+          results.push(await read(matchId));
+        }
+        for (let i = 1; i <= 5 && !abortFlag; i++) {
+          el('progress').textContent = '段階0：送信 ' + i + '/5';
+          results.push(await submit(matchId, i));
+        }
+        const okCount = results.filter(function (r) { return r.kind === 'submit' && r.status === 'ok'; }).length;
+        const v = await verifyMatch(matchId, okCount);
+        summarize('段階0（基準値）', results, v);
+      }
+
+      // 混合：本部5秒×1、iPad10秒×1、スタッフ20秒×3 の定期更新を10分。5分後に16件同時送信。
+      async function runStage5() {
+        const matchId = matchIdFor(5);
+        const durationMs = 10 * 60 * 1000;
+        const intervals = [5000, 10000, 20000, 20000, 20000];
+        const pollResults = [];
+        let lateCount = 0;
+        const t0 = Date.now();
+        const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+        const pollers = intervals.map(async function (iv, idx) {
+          await sleep(Math.random() * iv);
+          while (!abortFlag && !halted && Date.now() - t0 < durationMs) {
+            const started = Date.now();
+            const r = await read(matchId);
+            pollResults.push(r);
+            if (r.clientMs > iv * 2) lateCount++;
+            const wait = iv - (Date.now() - started);
+            if (wait > 0) await sleep(wait);
+          }
+        });
+
+        const burst = (async function () {
+          await sleep(5 * 60 * 1000);
+          if (abortFlag || halted) return [];
+          log('段階5：16件同時送信を開始');
+          return Promise.all(Array.from({ length: 16 }, function (_, i) { return submit(matchId, i + 1); }));
+        })();
+
+        const ticker = setInterval(function () {
+          el('progress').textContent = '段階5：' + Math.round((Date.now() - t0) / 1000) + '秒経過 ／ 読込 ' + pollResults.length + ' 件';
+        }, 1000);
+
+        const burstResults = await burst;
+        await Promise.all(pollers);
+        clearInterval(ticker);
+
+        const okCount = burstResults.filter(function (r) { return r.status === 'ok'; }).length;
+        const v = await verifyMatch(matchId, okCount);
+        log('段階5：間隔の2倍を超えた読込 ' + lateCount + ' 件');
+        summarize('段階5（混合・読込）', pollResults, null);
+        summarize('段階5（混合・同時16）', burstResults, v);
+      }
+
+      async function guard(fn) {
+        if (running || halted) return;
+        running = true;
+        abortFlag = false;
+        setButtons();
+        try { await fn(); } finally {
+          running = false;
+          el('progress').textContent = abortFlag ? '停止しました' : '完了';
+          setButtons();
+          refreshInfo();
+        }
+      }
+
+      function setButtons() {
+        document.querySelectorAll('button[data-stage]').forEach(function (b) {
+          b.disabled = running || halted || (b.dataset.stage === '6' && !el('allow6').checked);
+        });
+        el('stopBtn').disabled = !running;
+        el('btn7').disabled = running;
+      }
+
+      document.querySelectorAll('button[data-stage]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const s = Number(b.dataset.stage);
+          if (s === 0) guard(runStage0);
+          if (s === 1) guard(function () { return runConcurrent(1, 5); });
+          if (s === 2) guard(function () { return runConcurrent(2, 10); });
+          if (s === 3) guard(function () { return runConcurrent(3, 16); });
+          if (s === 4) guard(function () { return runConcurrent(4, 25); });
+          if (s === 5) guard(runStage5);
+          if (s === 6) guard(function () { return runConcurrent(6, 35, { allowErrors: true }); });
+        });
+      });
+      el('allow6').addEventListener('change', setButtons);
+      el('stopBtn').addEventListener('click', function () { abortFlag = true; });
+
+      // 段階7：通信断の確認。成功するまで同じ送信IDで再送する。
+      let s7Match = null;
+      let s7Id = null;
+      el('btn7new').addEventListener('click', function () { s7Match = null; s7Id = null; el('s7').textContent = '新しいIDにしました'; });
+      el('btn7').addEventListener('click', async function () {
+        if (!s7Id) { s7Match = matchIdFor(7); s7Id = uuid(); }
+        el('btn7').disabled = true;
+        el('s7').textContent = '送信中…';
+        const r = await submit(s7Match, 1, s7Id);
+        el('s7').textContent = r.status + ' ' + r.clientMs + 'ms ' + r.message;
+        log('段階7：' + s7Match + ' ' + r.status + ' ' + r.clientMs + 'ms ' + r.message);
+        if (r.status === 'ok') {
+          const v = await verifyMatch(s7Match, 1);
+          log('段階7 照合：' + v.text);
+          el('s7').textContent += ' ／ 照合 ' + v.text;
+        }
+        el('btn7').disabled = false;
+      });
+
+      refreshInfo();
+      setInterval(refreshInfo, 30000);
+      setButtons();
+      log('試験ID ' + RUN_ID + ' 開始 ' + new Date().toLocaleString());
+    </script>
+  </body>
+</html>
