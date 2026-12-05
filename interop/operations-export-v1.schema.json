@@ -1,0 +1,1046 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IMPACT 当日運用用JSON（v1案）",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "tournament": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "eventDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "startMinute": {
+          "$ref": "#/$defs/minute"
+        },
+        "targetEndMinute": {
+          "$ref": "#/$defs/minute"
+        },
+        "scheduledEndMinute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/minute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimumTeamFixtures": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "eventDate",
+        "startMinute",
+        "targetEndMinute",
+        "scheduledEndMinute",
+        "minimumTeamFixtures"
+      ],
+      "additionalProperties": false
+    },
+    "divisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minimumTeamFixtures": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "leagues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "divisionId": {
+            "$ref": "#/$defs/id"
+          },
+          "titleId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "divisionId",
+          "titleId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "titles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "divisionId": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "divisionId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "league",
+              "knockout",
+              "final",
+              "open",
+              "other"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "courts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "availableFromMinute": {
+            "$ref": "#/$defs/minute"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "teams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "divisionId": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "divisionId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "players": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "teamId": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "registrationOrder": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "gender": {
+            "enum": [
+              "male",
+              "female",
+              "other"
+            ]
+          },
+          "age": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "teamId",
+          "name",
+          "registrationOrder"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "placementSlots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "leagueId": {
+            "$ref": "#/$defs/id"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "leagueId",
+          "position",
+          "teamId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rules": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/rules"
+        },
+        "minimumRestMinutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "preliminaryPoolTwoSetEstimate": {
+          "type": "boolean"
+        },
+        "exceptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/exception"
+          }
+        },
+        "courtRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/courtRule"
+          }
+        }
+      },
+      "required": [
+        "base",
+        "minimumRestMinutes",
+        "preliminaryPoolTwoSetEstimate",
+        "exceptions",
+        "courtRules"
+      ],
+      "additionalProperties": false
+    },
+    "fixtures": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fixture"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/warning"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "tournament",
+    "divisions",
+    "leagues",
+    "titles",
+    "stages",
+    "courts",
+    "teams",
+    "players",
+    "placementSlots",
+    "rules",
+    "fixtures",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "minute": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2880
+    },
+    "rules": {
+      "type": "object",
+      "properties": {
+        "matchCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        },
+        "minutesPerMatch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 180
+        },
+        "maxCourts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "allowAdditionalCourts": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "matchCount",
+        "minutesPerMatch",
+        "maxCourts",
+        "allowAdditionalCourts"
+      ],
+      "additionalProperties": false
+    },
+    "rulePatch": {
+      "type": "object",
+      "properties": {
+        "matchCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        },
+        "minutesPerMatch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 180
+        },
+        "maxCourts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "allowAdditionalCourts": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "targets": {
+      "type": "object",
+      "properties": {
+        "divisionIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "leagueIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "titleIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "stageIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "fixtureIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              }
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              }
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "const": "time"
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "lte",
+                "gte"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/minute"
+            }
+          },
+          "required": [
+            "field",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "const": "freeCourts"
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "lte",
+                "gte"
+              ]
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "field",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "const": "remaining"
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "lte",
+                "gte"
+              ]
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "field",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "const": "poolDone"
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "lte",
+                "gte"
+              ]
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "field",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "const": "overTarget"
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "lte",
+                "gte"
+              ]
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "field",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "const": "round"
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "lte",
+                "gte"
+              ]
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "field",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "exception": {
+      "type": "object",
+      "properties": {
+        "targets": {
+          "$ref": "#/$defs/targets"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/condition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set": {
+          "$ref": "#/$defs/rulePatch"
+        }
+      },
+      "required": [
+        "targets",
+        "when",
+        "set"
+      ],
+      "additionalProperties": false
+    },
+    "courtRule": {
+      "type": "object",
+      "properties": {
+        "targets": {
+          "$ref": "#/$defs/targets"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/condition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "fixed",
+            "prefer"
+          ]
+        },
+        "courtIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "targets",
+        "when",
+        "mode",
+        "courtIds"
+      ],
+      "additionalProperties": false
+    },
+    "participant": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "team"
+            },
+            "teamId": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "type",
+            "teamId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "leagueRank"
+            },
+            "leagueId": {
+              "$ref": "#/$defs/id"
+            },
+            "rank": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "type",
+            "leagueId",
+            "rank"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "fixtureOutcome"
+            },
+            "fixtureId": {
+              "$ref": "#/$defs/id"
+            },
+            "outcome": {
+              "enum": [
+                "winner",
+                "loser"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "fixtureId",
+            "outcome"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "undecided"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "match": {
+      "type": "object",
+      "properties": {
+        "matchNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        },
+        "courtId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startMinute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/minute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endMinute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/minute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "matchNumber",
+        "courtId",
+        "startMinute",
+        "endMinute"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "courtId": {
+              "$ref": "#/$defs/id"
+            },
+            "startMinute": {
+              "$ref": "#/$defs/minute"
+            },
+            "endMinute": {
+              "$ref": "#/$defs/minute"
+            }
+          }
+        },
+        {
+          "properties": {
+            "courtId": {
+              "type": "null"
+            },
+            "startMinute": {
+              "type": "null"
+            },
+            "endMinute": {
+              "type": "null"
+            }
+          }
+        }
+      ]
+    },
+    "fixture": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "displayNumber": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "divisionId": {
+          "$ref": "#/$defs/id"
+        },
+        "leagueId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titleId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stageId": {
+          "$ref": "#/$defs/id"
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/participant"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "dependsOnFixtureIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "countsTowardMinimum": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "scheduled",
+            "partiallyScheduled",
+            "unscheduled"
+          ]
+        },
+        "startMinute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/minute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endMinute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/minute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "courtIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/match"
+          },
+          "minItems": 1,
+          "maxItems": 9
+        },
+        "simulationRules": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rules"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "displayNumber",
+        "displayName",
+        "divisionId",
+        "leagueId",
+        "titleId",
+        "stageId",
+        "participants",
+        "dependsOnFixtureIds",
+        "countsTowardMinimum",
+        "status",
+        "startMinute",
+        "endMinute",
+        "courtIds",
+        "matches",
+        "simulationRules"
+      ],
+      "additionalProperties": false
+    },
+    "warning": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entityType": {
+          "enum": [
+            "tournament",
+            "division",
+            "league",
+            "title",
+            "stage",
+            "court",
+            "team",
+            "player",
+            "placementSlot",
+            "fixture"
+          ]
+        },
+        "entityIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "entityType",
+        "entityIds"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
