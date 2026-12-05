@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>はねまわし 本部 タイムテーブル</title>
+  <!-- フォント：Google Fonts（無料）。読み込めない場合は端末のフォントで表示する -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=Zen+Maru+Gothic:wght@700&display=swap">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="title">
+      <strong>はねまわし</strong>
+      <span id="event-name">本部 タイムテーブル</span>
+    </div>
+    <div class="topbar-meta">
+      <button type="button" id="store-label" class="pill pill-btn" title="保存先・接続の設定">この端末に保存</button>
+      <span class="clock-box">
+        <span id="today" class="today" aria-label="今日の日付"></span>
+        <span id="clock" class="clock" aria-label="現在時刻"></span>
+      </span>
+      <button type="button" id="open-import" class="btn-outline">JSON読込</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="import-panel" class="panel" hidden>
+      <h2>当日運用JSONの読み込み</h2>
+      <p class="hint" id="import-note">シミュレーターが書き出した当日運用用JSONを選びます。ファイルはこの端末の中だけで読み込み、外部へ送信しません。</p>
+      <input type="file" id="json-file" accept="application/json,.json">
+      <div id="import-result" hidden>
+        <p id="import-summary"></p>
+        <ul id="import-errors" class="msg-list error"></ul>
+        <details id="import-warnings-box">
+          <summary id="import-warnings-title"></summary>
+          <ul id="import-warnings" class="msg-list"></ul>
+        </details>
+        <div class="row">
+          <button type="button" id="do-import" class="btn-primary">この内容で取り込む</button>
+          <button type="button" id="cancel-import" class="btn-outline">やめる</button>
+        </div>
+      </div>
+      <div id="danger-zone" class="danger" hidden>
+        <p>この端末に保存している大会データ（進行状態を含む）を削除します。</p>
+        <button type="button" id="clear-data" class="btn-danger">この端末の大会データを削除</button>
+      </div>
+    </section>
+
+    <section id="board" hidden>
+      <div class="legend" id="legend"></div>
+      <div class="grid-wrap" id="grid-wrap">
+        <div class="grid" id="grid" role="grid" aria-label="タイムテーブル"></div>
+      </div>
+      <section id="unscheduled" class="panel" hidden>
+        <h2>未配置の対戦</h2>
+        <p class="hint">対戦を選んで「コート・時間変更」で配置します。</p>
+        <ul id="unscheduled-list" class="unsched-list"></ul>
+      </section>
+      <details class="panel">
+        <summary>操作履歴</summary>
+        <ol id="log" class="log" reversed></ol>
+      </details>
+    </section>
+
+    <section id="empty" class="panel" hidden>
+      <h2>大会データがありません</h2>
+      <p>右上の「JSON読込」から当日運用JSONを読み込んでください。</p>
+    </section>
+  </main>
+
+  <div class="actionbar" id="actionbar">
+    <span class="sel-box">
+      <span id="selection-info" class="sel-info">未選択</span>
+      <span id="selection-hint" class="sel-hint"></span>
+    </span>
+    <button type="button" class="btn-primary" id="act-start">試合開始</button>
+    <button type="button" class="btn-primary" id="act-end">終了</button>
+    <span class="bar-sep" aria-hidden="true"></span>
+    <button type="button" class="btn-outline" id="act-move">コート・時間変更</button>
+    <button type="button" class="btn-outline" id="act-swap" title="開始前の対戦を2件選ぶと、コートと開始時刻を交換します">入れ替え</button>
+    <span class="bar-sep" aria-hidden="true"></span>
+    <button type="button" class="btn-outline" id="act-undo" title="選んだ対戦の状態を1段階戻します（進行中→開始前、終了→進行中）">取消</button>
+    <!-- 選択の補助（ふだんはショートカットキーを使うので控えめにする） -->
+    <span class="bar-sep" aria-hidden="true"></span>
+    <span class="sel-tools">
+      <button type="button" class="btn-toggle" id="act-multi" aria-pressed="false" title="オンの間は、タップした対戦が次々に選択に加わります（iPadなどキーボードのない端末向け）">複数選択</button>
+      <button type="button" class="btn-text" id="act-clear">選択解除</button>
+    </span>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="move-dialog">
+    <form method="dialog" id="move-form">
+      <h2>コート・時間変更</h2>
+      <p id="move-target"></p>
+      <label>コート <select id="move-court"></select></label>
+      <label>開始時刻 <select id="move-time"></select></label>
+      <ul id="move-errors" class="msg-list error"></ul>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary">変更する</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="shift-dialog">
+    <form method="dialog" id="shift-form">
+      <h2>時間をずらす</h2>
+      <p class="hint">選んだ対戦の開始時刻をまとめて動かします。コートは変わりません。ほかの対戦は動きません。</p>
+      <ul id="shift-list" class="msg-list"></ul>
+      <label>ずらす時間 <select id="shift-delta"></select></label>
+      <ul id="shift-errors" class="msg-list error"></ul>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary">変更する</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="conn-dialog" class="conn-dialog">
+    <form method="dialog" id="conn-form">
+      <h2>保存先・接続の設定</h2>
+      <fieldset class="conn-modes">
+        <legend>保存先</legend>
+        <label class="conn-mode"><input type="radio" name="conn-mode" value="local"> この端末だけ <span class="hint">ほかの端末とは共有しません</span></label>
+        <label class="conn-mode"><input type="radio" name="conn-mode" value="gas"> 共有（GAS） <span class="hint">合言葉を入れた端末どうしで、10秒ごとに最新にします</span></label>
+      </fieldset>
+      <div id="conn-gas" class="conn-gas">
+        <label>GASのURL <input type="url" id="conn-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false"></label>
+        <label>合言葉 <input type="password" id="conn-pass" autocomplete="off"></label>
+        <label>端末名 <input type="text" id="conn-device" maxlength="20" placeholder="例：本部PC、iPad"></label>
+        <p class="hint">端末名は操作履歴に出ます。合言葉はこの端末にだけ保存します。</p>
+        <button type="button" id="conn-test" class="btn-outline">接続を確かめる</button>
+      </div>
+      <p id="conn-result" class="conn-result" role="status"></p>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary">保存して読み込み直す</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+        <button type="button" id="conn-backup" class="btn-text conn-backup" title="大会データと進行状態をファイルに保存します（通信できないときの備え）">控えを保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog">
+    <form method="dialog">
+      <h2 id="confirm-title">確認</h2>
+      <ul id="confirm-list" class="msg-list warn"></ul>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary" id="confirm-ok">このまま実行</button>
+        <button type="submit" value="cancel" class="btn-outline">やめる</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

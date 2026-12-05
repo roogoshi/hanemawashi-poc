@@ -1,0 +1,971 @@
+// 本部 タイムテーブル画面。
+// 状態の変更は model.js の純粋関数で行い、store に保存できてから画面へ反映する。
+import {
+  formatMinute,
+  validateAgainstSchema,
+  validateSemantics,
+} from "../shared/operations-validate.js";
+import {
+  PROGRESS,
+  PROGRESS_LABEL,
+  SLOT_MINUTES,
+  applyOp,
+  basePlacement,
+  buildIndex,
+  effectivePlacement,
+  estimatedStart,
+  fixtureLabel,
+  fixtureState,
+  hasOperations,
+  initialState,
+  participantLabel,
+} from "./model.js";
+import { GasError, callGas, createStore, loadSettings, saveSettings } from "./store.js";
+
+const SCHEMA_URL = "../interop/operations-export-v1.schema.json";
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+// 部の色（ユーザー指定の色相を、テーマに合わせて彩度を抑えた色）。
+// 名前が一致しない部は DIVISION_COLORS を順に使う
+const DIVISION_COLOR_BY_NAME = {
+  "1部": "#f2a65a",
+  "2部": "#5b8def",
+  "3部": "#5fb98a",
+  "4部": "#a98bdc",
+};
+const DIVISION_COLORS = [
+  "#5b8def",
+  "#5fb98a",
+  "#f2a65a",
+  "#a98bdc",
+  "#e8857a",
+  "#7f8fd6",
+  "#b59a86",
+  "#e58bb0",
+];
+const OP_LABEL = {
+  start: "試合開始",
+  end: "終了",
+  undoStart: "開始を取消",
+  undoEnd: "終了を取消",
+  move: "コート・時間変更",
+  swap: "入れ替え",
+  shift: "時間をずらす",
+  import: "JSON取込",
+};
+
+const $ = id => document.getElementById(id);
+const settings = loadSettings();
+const store = createStore(settings);
+
+let index = null;
+let state = null;
+let pendingImport = null;
+let schemaPromise = null;
+let selected = new Set();
+let lastClicked = null;
+// 複数選択モード（iPadなどキーボードのない端末向け）。オンの間はタップで選択に追加・解除する
+let multiMode = false;
+// 保存中（共有のときは GAS の応答待ち）。この間は操作ボタンを押せない
+let busy = false;
+let grid = { start: 540, end: 1080, rows: 27 };
+
+// ---------------------------------------------------------------------------
+// 起動
+// ---------------------------------------------------------------------------
+async function boot() {
+  bindStatus();
+  bindEvents();
+  tickClock();
+  setInterval(tickClock, 15000);
+  try {
+    const current = await store.loadCurrent();
+    if (current) {
+      setData(current.data, current.state);
+    } else {
+      showEmpty();
+    }
+  } catch (error) {
+    showEmpty();
+    toast("保存データを読み込めませんでした：" + error.message, true);
+  }
+  store.onExternalChange(latest => applyExternal(latest));
+}
+
+/** 別の端末・タブの変更を反映する。取り込み直しがあれば大会データから読み直す。 */
+async function applyExternal(latest) {
+  if (!latest) return;
+  if (!index || latest.tournamentId !== state.tournamentId || latest.importedAt !== state.importedAt) {
+    try {
+      const current = await store.loadCurrent();
+      if (current) {
+        setData(current.data, current.state);
+        toast("大会データを読み込み直しました。");
+      }
+    } catch (error) {
+      // 次の定期読み込みで取り直す
+    }
+    return;
+  }
+  if (latest.version === state.version) return;
+  state = latest;
+  render();
+  toast(store.kind === "gas" ? "ほかの端末の変更を反映しました。" : "別のタブでの変更を反映しました。");
+}
+
+function setData(data, nextState) {
+  index = buildIndex(data);
+  state = nextState;
+  selected = new Set([...selected].filter(id => index.fixtures.has(id)));
+  $("event-name").textContent = `${data.tournament.name}（${data.tournament.eventDate}）`;
+  $("empty").hidden = true;
+  $("board").hidden = false;
+  render();
+}
+
+function showEmpty() {
+  $("board").hidden = true;
+  $("empty").hidden = false;
+  updateActions();
+}
+
+// ---------------------------------------------------------------------------
+// 描画
+// ---------------------------------------------------------------------------
+function render() {
+  computeGridRange();
+  renderLegend();
+  renderGrid();
+  renderUnscheduled();
+  renderLog();
+  updateActions();
+  tickClock();
+}
+
+function computeGridRange() {
+  const t = index.data.tournament;
+  let start = Number.isInteger(t.startMinute) ? t.startMinute : 540;
+  let end = Number.isInteger(t.targetEndMinute) ? t.targetEndMinute : start + 540;
+  for (const f of index.fixtures.values()) {
+    const p = effectivePlacement(f, fixtureState(state, f.id));
+    if (!p) continue;
+    start = Math.min(start, p.startMinute);
+    end = Math.max(end, p.endMinute);
+  }
+  start = Math.floor(start / SLOT_MINUTES) * SLOT_MINUTES;
+  end = Math.ceil(end / SLOT_MINUTES) * SLOT_MINUTES;
+  grid = { start, end, rows: (end - start) / SLOT_MINUTES };
+}
+
+/** 対戦名。JSONの displayName を優先し、なければ「部＋リーグ 番号」を組み立てる。 */
+function fixtureTitle(f) {
+  if (f.displayName) return f.displayName;
+  const division = index.divisions.get(f.divisionId)?.name || "";
+  const league = f.leagueId ? index.leagues.get(f.leagueId)?.name || "" : "";
+  const stage = index.stages.get(f.stageId)?.name || "";
+  const number = f.displayNumber ? ` ${f.displayNumber}` : "";
+  return `${division}${league || stage}${number}`.trim();
+}
+
+function divisionColor(divisionId) {
+  const name = index.divisions.get(divisionId)?.name;
+  if (name && DIVISION_COLOR_BY_NAME[name]) return DIVISION_COLOR_BY_NAME[name];
+  const i = index.divisionOrder.indexOf(divisionId);
+  return DIVISION_COLORS[(i < 0 ? 0 : i) % DIVISION_COLORS.length];
+}
+
+function renderLegend() {
+  const box = $("legend");
+  box.replaceChildren();
+  // 部の名前の数字順（1部→4部）。数字のない名前はJSONの順のまま後ろに並べる
+  const divisionNumber = id => {
+    const m = /\d+/.exec(index.divisions.get(id)?.name || "");
+    return m ? Number(m[0]) : Infinity;
+  };
+  const ordered = [...index.divisionOrder].sort((a, b) => divisionNumber(a) - divisionNumber(b));
+  for (const id of ordered) {
+    const span = el("span", null, index.divisions.get(id).name);
+    const sw = el("i", "sw");
+    sw.style.background = divisionColor(id);
+    span.prepend(sw);
+    box.appendChild(span);
+  }
+  const states = [
+    ["#ffffff", "開始前"],
+    ["#e3eefd", "進行中"],
+    ["#ececef", "終了"],
+  ];
+  for (const [color, label] of states) {
+    const span = el("span", null, label);
+    const sw = el("i", "sw");
+    sw.style.background = color;
+    span.prepend(sw);
+    box.appendChild(span);
+  }
+  const movedLegend = el("span", "legend-ic", "編集済み（コート・時間を変更）");
+  movedLegend.prepend(icon("history"));
+  box.appendChild(movedLegend);
+  const counts = { notStarted: 0, inProgress: 0, finished: 0 };
+  for (const f of index.fixtures.values()) counts[fixtureState(state, f.id).progress]++;
+  box.appendChild(el("span", null, `開始前 ${counts.notStarted}／進行中 ${counts.inProgress}／終了 ${counts.finished}（全${index.fixtures.size}対戦）`));
+}
+
+function renderGrid() {
+  const g = $("grid");
+  const courts = index.courtOrder;
+  g.style.gridTemplateColumns = `64px repeat(${courts.length}, minmax(140px, 1fr))`;
+  g.style.gridTemplateRows = `34px repeat(${grid.rows}, var(--row-h))`;
+  const frag = document.createDocumentFragment();
+
+  const corner = el("div", "corner");
+  place(corner, 1, 1);
+  frag.appendChild(corner);
+  courts.forEach((courtId, ci) => {
+    const head = el("div", "cell-head", `コート ${index.courts.get(courtId).name}`);
+    head.setAttribute("role", "columnheader");
+    place(head, ci + 2, 1);
+    frag.appendChild(head);
+  });
+  for (let r = 0; r < grid.rows; r++) {
+    const minute = grid.start + r * SLOT_MINUTES;
+    const isHour = minute % 60 === 0;
+    const time = el("div", "cell-time" + (isHour ? " hour" : ""), formatMinute(minute));
+    place(time, 1, r + 2);
+    frag.appendChild(time);
+    courts.forEach((_, ci) => {
+      const bg = el("div", "cell-bg" + (isHour ? " hour" : ""));
+      place(bg, ci + 2, r + 2);
+      frag.appendChild(bg);
+    });
+  }
+
+  const now = el("div", "now-line");
+  now.id = "now-line";
+  now.hidden = true;
+  frag.appendChild(now);
+
+  for (const f of index.fixtures.values()) {
+    const fs = fixtureState(state, f.id);
+    const p = effectivePlacement(f, fs);
+    if (!p) continue;
+    const ci = courts.indexOf(p.courtId);
+    if (ci < 0) continue;
+    const block = renderFixture(f, fs, p);
+    block.style.gridColumn = String(ci + 2);
+    block.style.gridRow = `${2 + (p.startMinute - grid.start) / SLOT_MINUTES} / span ${Math.max(1, (p.endMinute - p.startMinute) / SLOT_MINUTES)}`;
+    frag.appendChild(block);
+  }
+  g.replaceChildren(frag);
+}
+
+function renderFixture(f, fs, p) {
+  const block = el("div", `fx ${fs.progress}` + (selected.has(f.id) ? " selected" : ""));
+  block.dataset.id = f.id;
+  block.tabIndex = 0;
+  block.setAttribute("role", "gridcell");
+  block.setAttribute("aria-selected", selected.has(f.id) ? "true" : "false");
+  block.style.setProperty("--div-color", divisionColor(f.divisionId));
+
+  // 1行目：対戦名（「1部Aリーグ 1」「3部AB組決勝」など）。番号が切れないよう1行を使う
+  const top = el("div", "top");
+  top.appendChild(el("span", "num", fixtureTitle(f)));
+  block.appendChild(top);
+
+  const parts = Array.isArray(f.participants) ? f.participants : [];
+  parts.slice(0, 2).forEach(part => {
+    const side = el("div", "side" + (part.type === "team" ? "" : " tbd"));
+    const dot = el("span", "order-dot");
+    dot.title = "オーダー未提出";
+    side.appendChild(dot);
+    side.appendChild(el("span", "name", participantLabel(index, part)));
+    block.appendChild(side);
+  });
+
+  const icons = el("div", "icons");
+  const pr = el("span", null);
+  pr.title = "審判用紙：未印刷";
+  pr.appendChild(icon("print"));
+  icons.appendChild(pr);
+  if (p.moved) {
+    // 編集済みの印：時計に矢印が回るマーク（凡例で説明）。元の配置は吹き出しで見られる
+    const moved = el("span", "moved");
+    moved.appendChild(icon("history"));
+    const base = basePlacement(f);
+    moved.title = `編集済み（元の予定：${base ? `コート${index.courts.get(base.courtId)?.name ?? base.courtId} ${formatMinute(base.startMinute)}` : "未配置"}）`;
+    icons.appendChild(moved);
+  }
+  if (fs.progress === PROGRESS.finished) {
+    const rm = el("span", "result-missing");
+    rm.appendChild(icon("clipboardPen"));
+    rm.appendChild(document.createTextNode("結果未入力"));
+    icons.appendChild(rm);
+  }
+  // 状態は最下行の右端。開始前は白い背景が基本の状態なのでマークを出さない
+  const st = el("span", "state");
+  if (fs.progress !== PROGRESS.notStarted) st.appendChild(icon(fs.progress === PROGRESS.inProgress ? "play" : "check"));
+  // 状態は背景色とマークで分かるので文字は出さない（凡例で説明）。最下行が折り返さないようにするため。
+  // 進行中だけは実際の開始時刻を「12:03〜」の形で出す
+  const startedAt = fs.progress === PROGRESS.inProgress && fs.actualStart ? clockText(fs.actualStart) : "";
+  if (startedAt) st.appendChild(document.createTextNode(`${startedAt}〜`));
+  const played = playedText(fs);
+  st.title = played ? `${PROGRESS_LABEL[fs.progress]} ${played}` : PROGRESS_LABEL[fs.progress];
+  icons.appendChild(st);
+  block.appendChild(icons);
+
+  const sideNames = parts.slice(0, 2).map(part => participantLabel(index, part)).join(" 対 ");
+  // マウスを乗せたときの説明：予定と、実際に試合をした時間
+  const tip = [
+    fixtureTitle(f),
+    `予定：コート${index.courts.get(p.courtId)?.name} ${formatMinute(p.startMinute)}〜${formatMinute(p.endMinute)}`,
+  ];
+  if (played) tip.push(`実際：${played}`);
+  const est = estimatedStart(index, state, f.id);
+  if (est) tip.push(`見込み：${formatMinute(est.startMinute)}ごろ（コートの進みが約${Math.abs(est.offsetMinutes)}分${est.offsetMinutes < 0 ? "早い" : "遅れ"}）`);
+  block.title = tip.join("\n");
+  block.setAttribute("aria-label", `${fixtureLabel(f)}、${sideNames}、コート${index.courts.get(p.courtId)?.name}、${formatMinute(p.startMinute)}〜${formatMinute(p.endMinute)}、${PROGRESS_LABEL[fs.progress]}${played ? ` ${played}` : ""}`);
+  return block;
+}
+
+function renderUnscheduled() {
+  const list = $("unscheduled-list");
+  list.replaceChildren();
+  const rows = [...index.fixtures.values()].filter(f => !effectivePlacement(f, fixtureState(state, f.id)));
+  $("unscheduled").hidden = rows.length === 0;
+  for (const f of rows) {
+    const li = el("li");
+    const parts = (Array.isArray(f.participants) ? f.participants : []).slice(0, 2).map(part => participantLabel(index, part));
+    const btn = el("button", "unsched-item" + (selected.has(f.id) ? " selected" : ""), `${fixtureTitle(f)}（${parts.join(" 対 ") || "出場未定"}）`);
+    btn.type = "button";
+    btn.dataset.id = f.id;
+    btn.setAttribute("aria-pressed", selected.has(f.id) ? "true" : "false");
+    li.appendChild(btn);
+    list.appendChild(li);
+  }
+}
+
+function renderLog() {
+  const ol = $("log");
+  ol.replaceChildren();
+  for (const entry of state.log.slice(-80).reverse()) {
+    const names = (entry.ids || []).map(id => fixtureLabel(index.fixtures.get(id))).join("、");
+    let text = `${clockText(entry.at)} ${OP_LABEL[entry.op] || entry.op}：${names}`;
+    if (entry.op === "move" && entry.detail) {
+      const c = id => index.courts.get(id)?.name ?? id;
+      const from = entry.detail.from;
+      text += `（${from ? `コート${c(from.courtId)} ${formatMinute(from.startMinute)}` : "未配置"} → コート${c(entry.detail.to.courtId)} ${formatMinute(entry.detail.to.startMinute)}）`;
+    }
+    if (entry.op === "shift" && entry.detail && Number.isInteger(entry.detail.deltaMinutes)) {
+      text += `（${shiftText(entry.detail.deltaMinutes)}）`;
+    }
+    if (entry.op === "swap" && entry.detail && Array.isArray(entry.detail.from)) {
+      const c = id => index.courts.get(id)?.name ?? id;
+      const at = p => `コート${c(p.courtId)} ${formatMinute(p.startMinute)}`;
+      const [a, b] = entry.detail.from;
+      text += `（${at(a)} ⇄ ${at(b)}）`;
+    }
+    const li = el("li", null, text);
+    if (entry.device) li.appendChild(el("span", "log-device", entry.device));
+    ol.appendChild(li);
+  }
+}
+
+function tickClock() {
+  const d = new Date();
+  $("clock").textContent = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  $("today").textContent = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}(${"日月火水木金土"[d.getDay()]})`;
+  const line = $("now-line");
+  if (!line || !index) return;
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const minute = d.getHours() * 60 + d.getMinutes();
+  if (today !== index.data.tournament.eventDate || minute < grid.start || minute >= grid.end) {
+    line.hidden = true;
+    return;
+  }
+  const offset = minute - grid.start;
+  const row = Math.floor(offset / SLOT_MINUTES);
+  line.hidden = false;
+  line.style.gridColumn = "2 / -1";
+  line.style.gridRow = String(row + 2);
+  line.style.marginTop = `calc(var(--row-h) * ${(offset % SLOT_MINUTES) / SLOT_MINUTES})`;
+}
+
+// ---------------------------------------------------------------------------
+// 選択と操作
+// ---------------------------------------------------------------------------
+function orderedIds() {
+  return [...index.fixtures.values()]
+    .map(f => ({ f, p: effectivePlacement(f, fixtureState(state, f.id)) }))
+    .filter(x => x.p)
+    .sort((a, b) => a.p.startMinute - b.p.startMinute || index.courtOrder.indexOf(a.p.courtId) - index.courtOrder.indexOf(b.p.courtId))
+    .map(x => x.f.id);
+}
+
+function onBlockActivate(id, event) {
+  if (event.shiftKey && lastClicked) {
+    const ids = orderedIds();
+    const a = ids.indexOf(lastClicked);
+    const b = ids.indexOf(id);
+    if (a >= 0 && b >= 0) {
+      if (!(event.ctrlKey || event.metaKey)) selected.clear();
+      ids.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => selected.add(x));
+    }
+  } else if (event.ctrlKey || event.metaKey || multiMode) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    lastClicked = id;
+  } else {
+    selected = new Set([id]);
+    lastClicked = id;
+  }
+  refreshSelection();
+}
+
+function refreshSelection() {
+  document.querySelectorAll(".fx").forEach(node => {
+    const on = selected.has(node.dataset.id);
+    node.classList.toggle("selected", on);
+    node.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll(".unsched-item").forEach(node => {
+    const on = selected.has(node.dataset.id);
+    node.classList.toggle("selected", on);
+    node.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  updateActions();
+}
+
+function selectedFixtures() {
+  return [...selected].map(id => index.fixtures.get(id)).filter(Boolean);
+}
+
+function updateActions() {
+  const fx = index ? selectedFixtures() : [];
+  const progress = fx.map(f => fixtureState(state, f.id).progress);
+  $("selection-info").textContent = fx.length === 0 ? "未選択" : fx.length === 1 ? fixtureLabel(fx[0]) : `${fx.length}件選択`;
+  // 複数選択のやり方を、0〜1件選択のときに案内する（Macは ⌘ キーでも同じ）
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
+  $("selection-hint").textContent = multiMode
+    ? "タップで追加・解除（複数選択オン）"
+    : fx.length > 1 ? "Escで選択解除"
+      // タッチ操作の端末（iPadなど）にはキーの案内ではなく「複数選択」ボタンを案内する
+      : matchMedia("(pointer: coarse)").matches ? "「複数選択」でまとめて選べます" : `${mod}・Shift＋クリックで複数選択`;
+  $("act-start").disabled = !fx.length || progress.some(p => p !== PROGRESS.notStarted);
+  $("act-end").disabled = !fx.length || progress.some(p => p !== PROGRESS.inProgress);
+  const allPlacedNotStarted = fx.length > 0
+    && progress.every(p => p === PROGRESS.notStarted)
+    && fx.every(f => effectivePlacement(f, fixtureState(state, f.id)));
+  // 1件：コート・時間変更（未配置の対戦の配置も兼ねる）。複数：まとめて時間をずらす
+  $("act-move").textContent = fx.length > 1 ? "時間をずらす" : "コート・時間変更";
+  $("act-move").disabled = fx.length === 1 ? progress[0] !== PROGRESS.notStarted : !allPlacedNotStarted;
+  $("act-swap").disabled = fx.length !== 2
+    || progress.some(p => p !== PROGRESS.notStarted)
+    || fx.some(f => !effectivePlacement(f, fixtureState(state, f.id)));
+  $("act-undo").disabled = fx.length !== 1 || progress[0] === PROGRESS.notStarted;
+  $("act-clear").disabled = !fx.length;
+  if (busy) {
+    for (const id of ["act-start", "act-end", "act-move", "act-swap", "act-undo"]) $(id).disabled = true;
+  }
+}
+
+/**
+ * 操作を保存し、保存できてから画面に反映する。
+ * 先にこの端末の状態で確かめ（誤りはすぐ出す、警告は確認する）、保存先でもう一度判定する。
+ * 共有のときは、ほかの端末の操作で判定が変わることがある（GASの判定を正とする）。
+ * errorBox を渡すと、誤りをダイアログの中に出す。
+ */
+async function runOp(op, { title, success, errorBox } = {}) {
+  if (busy || !index) return false;
+  const showErrors = errors => {
+    if (errorBox) errorBox.replaceChildren(...errors.map(msg => el("li", null, msg)));
+    else toast(errors.join("\n"), true);
+  };
+  let force = false;
+  const local = applyOp(index, state, op, new Date().toISOString(), { force: false });
+  if (!local.ok && !local.needsConfirm) {
+    showErrors(local.errors);
+    return false;
+  }
+  if (!local.ok) {
+    if (!(await confirmWarnings(title, local.warnings))) return false;
+    force = true;
+  }
+  setBusy(true);
+  try {
+    let result = await store.apply(op, { force });
+    if (!result.ok && result.needsConfirm && !force) {
+      // ほかの端末の操作で、新たに警告が出るようになった
+      setBusy(false);
+      await refreshState();
+      if (!(await confirmWarnings(title, result.warnings))) return false;
+      setBusy(true);
+      force = true;
+      result = await store.apply(op, { force });
+    }
+    if (!result.ok) {
+      await refreshState();
+      showErrors(result.errors && result.errors.length ? result.errors : ["保存できませんでした。"]);
+      return false;
+    }
+    state = result.state;
+    render();
+    toast(success + (force ? "\n（警告を確認のうえ実行）" : ""));
+    return true;
+  } catch (error) {
+    if (error instanceof GasError && error.network) {
+      toast(error.message + "\n届いていない可能性があります。画面の状態を確かめてから、もう一度押してください。", true);
+    } else {
+      toast(error.message, true);
+    }
+    return false;
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** 保存先の最新の状態を読み直す（失敗しても今の表示のまま）。 */
+async function refreshState() {
+  try {
+    const latest = await store.loadState(index.data.tournament.id);
+    if (latest && latest.tournamentId === state.tournamentId) {
+      state = latest;
+      render();
+    }
+  } catch {
+    // 今の表示のまま
+  }
+}
+
+function setBusy(value) {
+  busy = value;
+  document.body.classList.toggle("is-busy", value);
+  updateActions();
+}
+
+async function doStart() {
+  const ids = [...selected];
+  await runOp({ type: "start", ids }, { title: "開始してよいですか？", success: `${ids.length}件を開始しました。` });
+}
+
+async function doEnd() {
+  const ids = [...selected];
+  await runOp({ type: "end", ids }, { success: `${ids.length}件を終了にしました。` });
+}
+
+async function doUndo() {
+  const [id] = [...selected];
+  const before = fixtureState(state, id).progress;
+  const name = fixtureLabel(index.fixtures.get(id));
+  const ok = await runOp({ type: "undo", ids: [id] }, { success: "取り消しました。" });
+  if (ok) toast(`「${name}」を${PROGRESS_LABEL[before]}から${PROGRESS_LABEL[fixtureState(state, id).progress]}に戻しました。`);
+}
+
+async function doSwap() {
+  const ids = orderedIds().filter(id => selected.has(id));
+  if (ids.length !== 2) return;
+  const [a, b] = ids.map(id => fixtureLabel(index.fixtures.get(id)));
+  await runOp({ type: "swap", ids }, { title: "入れ替えてよいですか？", success: `「${a}」と「${b}」のコート・時刻を入れ替えました。` });
+}
+
+function shiftText(delta) {
+  return delta > 0 ? `${delta}分遅く` : `${-delta}分早く`;
+}
+
+function openShift() {
+  const ids = orderedIds().filter(id => selected.has(id));
+  const list = $("shift-list");
+  list.replaceChildren(...ids.map(id => {
+    const f = index.fixtures.get(id);
+    const p = effectivePlacement(f, fixtureState(state, id));
+    return el("li", null, `${fixtureLabel(f)}（コート${index.courts.get(p.courtId)?.name} ${formatMinute(p.startMinute)}）`);
+  }));
+  const options = [];
+  for (let d = -120; d <= 120; d += SLOT_MINUTES) {
+    if (d !== 0) options.push(option(String(d), shiftText(d), d === SLOT_MINUTES));
+  }
+  $("shift-delta").replaceChildren(...options);
+  $("shift-errors").replaceChildren();
+  $("shift-dialog").dataset.ids = JSON.stringify(ids);
+  $("shift-dialog").showModal();
+}
+
+async function submitShift(event) {
+  const dialog = $("shift-dialog");
+  if (event.submitter && event.submitter.value === "cancel") return;
+  event.preventDefault();
+  const ids = JSON.parse(dialog.dataset.ids || "[]");
+  const delta = Number($("shift-delta").value);
+  $("shift-errors").replaceChildren();
+  const ok = await runOp(
+    { type: "shift", ids, deltaMinutes: delta },
+    { title: "この変更を実行してよいですか？", success: `${ids.length}件の開始時刻を${shiftText(delta)}しました。`, errorBox: $("shift-errors") },
+  );
+  if (ok) dialog.close();
+}
+
+function openMove() {
+  if (selected.size > 1) {
+    openShift();
+    return;
+  }
+  const [id] = [...selected];
+  const f = index.fixtures.get(id);
+  const p = effectivePlacement(f, fixtureState(state, id));
+  const base = basePlacement(f);
+  // 未配置の対戦は、仮に置いたときの所要時間を使う
+  const duration = p ? p.endMinute - p.startMinute
+    : (base ? base.endMinute - base.startMinute : effectivePlacement(f, { override: { courtId: index.courtOrder[0], startMinute: 0 } }).endMinute);
+  $("move-target").textContent = `${fixtureLabel(f)}（現在：${p ? `コート${index.courts.get(p.courtId)?.name} ${formatMinute(p.startMinute)}` : "未配置"}）`;
+  const courtSel = $("move-court");
+  courtSel.replaceChildren(...index.courtOrder.map(cid => option(cid, `コート ${index.courts.get(cid).name}`, p && p.courtId === cid)));
+  const timeSel = $("move-time");
+  const options = [];
+  for (let m = grid.start; m + duration <= grid.end + 120; m += SLOT_MINUTES) {
+    options.push(option(String(m), `${formatMinute(m)}〜${formatMinute(m + duration)}`, p && p.startMinute === m));
+  }
+  timeSel.replaceChildren(...options);
+  $("move-errors").replaceChildren();
+  $("move-dialog").dataset.id = id;
+  $("move-dialog").showModal();
+}
+
+async function submitMove(event) {
+  const dialog = $("move-dialog");
+  if (event.submitter && event.submitter.value === "cancel") return;
+  event.preventDefault();
+  const id = dialog.dataset.id;
+  const target = { courtId: $("move-court").value, startMinute: Number($("move-time").value) };
+  $("move-errors").replaceChildren();
+  const ok = await runOp(
+    { type: "move", ids: [id], target },
+    { title: "この変更を実行してよいですか？", success: `「${fixtureLabel(index.fixtures.get(id))}」のコート・時間を変更しました。`, errorBox: $("move-errors") },
+  );
+  if (ok) dialog.close();
+}
+
+function confirmWarnings(title, warnings) {
+  return new Promise(resolve => {
+    const dialog = $("confirm-dialog");
+    $("confirm-title").textContent = title;
+    $("confirm-list").replaceChildren(...warnings.map(w => el("li", null, w)));
+    dialog.returnValue = "";
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
+    dialog.showModal();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 取り込み
+// ---------------------------------------------------------------------------
+function loadSchema() {
+  if (!schemaPromise) {
+    schemaPromise = fetch(SCHEMA_URL, { cache: "no-store" }).then(res => {
+      if (!res.ok) throw new Error("連携Schemaを読み込めません。");
+      return res.json();
+    });
+  }
+  return schemaPromise;
+}
+
+async function onFileChosen() {
+  const file = $("json-file").files?.[0];
+  $("import-result").hidden = true;
+  pendingImport = null;
+  if (!file) return;
+  if (file.size > MAX_FILE_BYTES) {
+    toast("ファイルが大きすぎます（5MBまで）。", true);
+    return;
+  }
+  try {
+    const data = JSON.parse(await file.text());
+    const schemaErrors = validateAgainstSchema(data, await loadSchema());
+    const semantic = schemaErrors.length ? { errors: [], warnings: [] } : validateSemantics(data);
+    const errors = [...schemaErrors, ...semantic.errors];
+    const t = data.tournament || {};
+    const fixtures = Array.isArray(data.fixtures) ? data.fixtures.length : 0;
+    $("import-summary").textContent = `${t.name ?? "（名称なし）"}／${t.eventDate ?? "日付なし"}／対戦 ${fixtures} 件／コート ${Array.isArray(data.courts) ? data.courts.length : 0} 面`;
+    $("import-errors").replaceChildren(...errors.slice(0, 50).map(msg => el("li", null, msg)));
+    $("import-warnings").replaceChildren(...semantic.warnings.map(w => el("li", null, w.message || w.code)));
+    $("import-warnings-title").textContent = `警告 ${semantic.warnings.length} 件（取り込みは可能）`;
+    $("import-warnings-box").hidden = semantic.warnings.length === 0;
+
+    let blockReason = errors.length ? "取り込みを止める問題があります。" : null;
+    if (!blockReason && index && state && index.data.tournament.id === t.id && hasOperations(state)) {
+      blockReason = "この大会はすでに開始・終了・配置変更などの運営実績があるため、再取り込みできません。";
+    }
+    if (blockReason) $("import-errors").prepend(el("li", null, blockReason));
+    $("do-import").disabled = Boolean(blockReason);
+    $("import-result").hidden = false;
+    pendingImport = blockReason ? null : data;
+  } catch (error) {
+    toast(error instanceof SyntaxError ? "JSONとして読み取れません。" : error.message, true);
+  }
+}
+
+async function doImport() {
+  if (!pendingImport) return;
+  const data = pendingImport;
+  const next = initialState(data);
+  next.importedAt = new Date().toISOString();
+  next.log.push({ at: next.importedAt, op: "import", ids: [], detail: null, version: 0 });
+  if (busy) return;
+  setBusy(true);
+  try {
+    const saved = await store.saveImport(data, next);
+    pendingImport = null;
+    selected.clear();
+    $("import-panel").hidden = true;
+    $("json-file").value = "";
+    setData(data, saved.state);
+    toast(store.kind === "gas" ? "取り込みました（共有先に保存）。" : "取り込みました。");
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function clearData() {
+  if (!index) return;
+  const name = index.data.tournament.name;
+  if (!window.confirm(`「${name}」の大会データと進行状態を、この端末から削除します。元に戻せません。削除しますか？`)) return;
+  await store.clear(index.data.tournament.id);
+  index = null;
+  state = null;
+  selected.clear();
+  $("import-panel").hidden = true;
+  $("event-name").textContent = "本部 タイムテーブル";
+  showEmpty();
+  toast("削除しました。");
+}
+
+// ---------------------------------------------------------------------------
+// イベント
+// ---------------------------------------------------------------------------
+function bindEvents() {
+  $("grid").addEventListener("click", event => {
+    const block = event.target.closest(".fx");
+    if (block) onBlockActivate(block.dataset.id, event);
+  });
+  $("grid").addEventListener("keydown", event => {
+    const block = event.target.closest(".fx");
+    if (block && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      onBlockActivate(block.dataset.id, event);
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (document.querySelector("dialog[open]")) return;
+    const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
+    if (event.key === "Escape" && selected.size) {
+      selected.clear();
+      refreshSelection();
+    }
+    if (!typing && index && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      selected = new Set(orderedIds());
+      refreshSelection();
+    }
+  });
+  $("act-start").addEventListener("click", doStart);
+  $("act-end").addEventListener("click", doEnd);
+  $("act-undo").addEventListener("click", doUndo);
+  $("act-move").addEventListener("click", openMove);
+  $("act-swap").addEventListener("click", doSwap);
+  $("act-clear").addEventListener("click", () => { selected.clear(); refreshSelection(); });
+  $("act-multi").addEventListener("click", () => {
+    multiMode = !multiMode;
+    $("act-multi").setAttribute("aria-pressed", multiMode ? "true" : "false");
+    updateActions();
+  });
+  $("move-form").addEventListener("submit", submitMove);
+  $("shift-form").addEventListener("submit", submitShift);
+  $("unscheduled-list").addEventListener("click", event => {
+    const btn = event.target.closest(".unsched-item");
+    if (btn) onBlockActivate(btn.dataset.id, event);
+  });
+  $("open-import").addEventListener("click", () => {
+    const panel = $("import-panel");
+    panel.hidden = !panel.hidden;
+    // 共有のデータは画面から消さない（消すときは GAS の resetAllData を承認のうえ使う。docs/13）
+    $("danger-zone").hidden = !index || store.kind === "gas";
+    $("import-note").textContent = store.kind === "gas"
+      ? "シミュレーターが書き出した当日運用用JSONを選びます。取り込むと、共有先（GAS）に保存され、合言葉を入れたほかの端末にも表示されます。"
+      : "シミュレーターが書き出した当日運用用JSONを選びます。ファイルはこの端末の中だけで読み込み、外部へ送信しません。";
+  });
+  $("json-file").addEventListener("change", onFileChosen);
+  $("do-import").addEventListener("click", doImport);
+  $("cancel-import").addEventListener("click", () => {
+    pendingImport = null;
+    $("import-result").hidden = true;
+    $("json-file").value = "";
+  });
+  $("clear-data").addEventListener("click", clearData);
+  $("store-label").addEventListener("click", openSettings);
+  $("conn-form").addEventListener("submit", submitSettings);
+  $("conn-test").addEventListener("click", testConnection);
+  $("conn-backup").addEventListener("click", downloadBackup);
+  for (const radio of document.querySelectorAll('input[name="conn-mode"]')) radio.addEventListener("change", syncSettingsForm);
+}
+
+// ---------------------------------------------------------------------------
+// 保存先・接続設定
+// ---------------------------------------------------------------------------
+function bindStatus() {
+  const pill = $("store-label");
+  store.onStatus(status => {
+    pill.textContent = status.text;
+    pill.dataset.level = status.level;
+  });
+}
+
+function openSettings() {
+  const mode = settings.mode === "gas" ? "gas" : "local";
+  document.querySelector(`input[name="conn-mode"][value="${mode}"]`).checked = true;
+  $("conn-url").value = settings.url || "";
+  $("conn-pass").value = settings.passphrase || "";
+  $("conn-device").value = settings.device || "";
+  $("conn-result").textContent = "";
+  $("conn-result").className = "conn-result";
+  syncSettingsForm();
+  $("conn-dialog").showModal();
+}
+
+function syncSettingsForm() {
+  const gas = document.querySelector('input[name="conn-mode"]:checked')?.value === "gas";
+  $("conn-gas").hidden = !gas;
+  for (const id of ["conn-url", "conn-pass"]) $(id).required = gas;
+}
+
+function readSettingsForm() {
+  return {
+    mode: document.querySelector('input[name="conn-mode"]:checked')?.value === "gas" ? "gas" : "local",
+    url: $("conn-url").value.trim(),
+    passphrase: $("conn-pass").value,
+    device: $("conn-device").value.trim().slice(0, 20),
+  };
+}
+
+function connResult(text, isError) {
+  $("conn-result").textContent = text;
+  $("conn-result").className = "conn-result" + (isError ? " error" : " ok");
+}
+
+async function testConnection() {
+  const next = readSettingsForm();
+  if (!/^https?:\/\//.test(next.url)) {
+    connResult("GASのURL（https://script.google.com/… で終わりが /exec）を入れてください。", true);
+    return;
+  }
+  connResult("確かめています…");
+  try {
+    const res = await callGas(next.url, { action: "state", passphrase: next.passphrase, sinceVersion: -1 });
+    if (!res.ok) throw new Error(res.message || "接続できませんでした。");
+    connResult(res.empty ? "接続できました。共有先にはまだ大会データがありません。" : "接続できました。共有先に大会データがあります。");
+  } catch (error) {
+    connResult(error.message, true);
+  }
+}
+
+function submitSettings(event) {
+  if (event.submitter && event.submitter.value === "cancel") return;
+  event.preventDefault();
+  const next = readSettingsForm();
+  if (next.mode === "gas" && (!/^https?:\/\//.test(next.url) || !next.passphrase)) {
+    connResult("GASのURLと合言葉を入れてください。", true);
+    return;
+  }
+  saveSettings(next);
+  location.reload();
+}
+
+/** 控え（大会データと進行状態）をこの端末にファイルで保存する。通信できないときの備え。 */
+function downloadBackup() {
+  if (!index) {
+    connResult("控えにする大会データがありません。", true);
+    return;
+  }
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+  const blob = new Blob([JSON.stringify({ savedAt: d.toISOString(), data: index.data, state }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `hanemawashi-backup-${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  connResult("控えを保存しました（この端末のダウンロード先）。");
+}
+
+// ---------------------------------------------------------------------------
+// 小物
+// ---------------------------------------------------------------------------
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function place(node, col, row) {
+  node.style.gridColumn = String(col);
+  node.style.gridRow = String(row);
+}
+
+function option(value, label, isSelected) {
+  const o = document.createElement("option");
+  o.value = value;
+  o.textContent = label;
+  if (isSelected) o.selected = true;
+  return o;
+}
+
+/** 実際に試合をした時間。「12:03〜12:58（55分）」、進行中は「12:03〜」 */
+function playedText(fs) {
+  const start = fs.actualStart ? clockText(fs.actualStart) : "";
+  if (!start) return "";
+  if (fs.progress === PROGRESS.finished && fs.actualEnd) {
+    const minutes = Math.round((new Date(fs.actualEnd) - new Date(fs.actualStart)) / 60000);
+    return `${start}〜${clockText(fs.actualEnd)}${minutes >= 0 ? `（${minutes}分）` : ""}`;
+  }
+  return fs.progress === PROGRESS.inProgress ? `${start}〜` : "";
+}
+
+function clockText(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+let toastTimer = null;
+function toast(message, isError = false) {
+  const box = $("toast");
+  box.textContent = message;
+  box.classList.toggle("error", isError);
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, isError ? 9000 : 4000);
+}
+
+const ICON_PATHS = {
+  play: ["M7 5l12 7-12 7z"],
+  check: ["M5 12l4 4 10-10"],
+  history: ["M3 12a9 9 0 1 0 2.64-6.36L3 8", "M3 3v5h5", "M12 7v5l3 2"],
+  print: ["M7 9V3h10v6", "M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2", "M7 14h10v7H7z"],
+  clipboardPen: ["M9 4h6v3H9z", "M15 5h2a2 2 0 0 1 2 2v4", "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4", "M18.4 13.6l2 2L15 21h-2v-2z"],
+};
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "ic");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ICON_PATHS[name] || []) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+boot();
