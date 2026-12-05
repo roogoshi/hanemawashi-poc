@@ -1,0 +1,87 @@
+/* 審判用紙（docs/06）。既存の審判用紙（A4横）の版面に合わせる。寸法は mm で決める。
+   ふだんは隠し、印刷のときだけ #print-root の中身を出す。 */
+@page { size: A4 landscape; margin: 10mm; }
+
+.print-root { display: none; }
+/* 画面で確かめるとき用（.preview を付けると画面にも出る） */
+.print-root.preview { display: block; background: #e5e5ea; padding: 10mm 0; }
+.print-root.preview .sheet { margin: 0 auto 10mm; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, .12); padding: 0; }
+
+@media print {
+  body > *:not(.print-root) { display: none !important; }
+  body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
+  .print-root { display: block !important; padding: 0 !important; background: none !important; }
+  .print-root .sheet { margin: 0 !important; box-shadow: none !important; }
+}
+
+.sheet {
+  box-sizing: border-box; width: 277mm; height: 189mm; overflow: hidden;
+  break-after: page; page-break-after: always;
+  color: #000; font-family: "Zen Kaku Gothic New", "Yu Gothic", "Meiryo", sans-serif; font-weight: 400;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.sheet:last-child { break-after: auto; page-break-after: auto; }
+
+/* スコアの枠（左右の空欄と、中央に「－」が3ゲームぶん） */
+.score-box { display: grid; grid-template-columns: 17mm 1fr 17mm; width: 88mm; border: 2px solid #000; box-sizing: border-box; }
+.sb-side + .sb-mid { border-left: 1px solid #000; }
+.sb-mid + .sb-side { border-left: 1px solid #000; }
+.sb-mid { display: grid; grid-template-rows: repeat(3, 1fr); }
+.sb-game { display: flex; align-items: center; justify-content: center; font-size: 4mm; }
+.sb-game + .sb-game { border-top: 1px solid #000; }
+
+/* 表紙 */
+.cover { display: flex; flex-direction: column; padding: 2mm 4mm 0; }
+.cv-court { text-align: right; font-size: 3.4mm; }
+.cv-court-no { display: inline-block; min-width: 4mm; text-align: center; }
+.cv-no { text-align: center; font-size: 4.6mm; margin-top: 1mm; }
+.cv-teams { display: grid; grid-template-columns: 1fr 20mm 1fr; align-items: center; margin-top: 7mm; padding-bottom: 3mm; font-size: 7mm; border-bottom: 3px double #000; }
+.cv-team { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.cv-dash { text-align: center; }
+.cv-rows { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; padding: 3mm 0 6mm; }
+.cv-row { display: grid; grid-template-columns: 1fr 88mm 1fr; align-items: stretch; height: 38mm; max-height: calc((189mm - 45mm) / 3); }
+.cv-side { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; }
+.cv-match { font-size: 2.8mm; margin-bottom: 1mm; }
+.cv-name { font-size: 7mm; line-height: 1.2; min-height: 8.4mm; white-space: nowrap; }
+
+/* スコアシート */
+.score { display: flex; flex-direction: column; padding: 0 3mm; }
+.sc-head { display: grid; grid-template-columns: 50mm 1fr 72mm; align-items: start; }
+.sc-logo { height: 14mm; display: flex; align-items: center; }
+.sc-logo img { max-height: 13mm; max-width: 48mm; object-fit: contain; }
+.sc-title { text-align: center; padding-top: 5mm; }
+.sc-title-text { font-size: 5.6mm; letter-spacing: 6mm; margin-right: -6mm; }
+.sc-match { font-size: 3mm; margin-top: 1mm; }
+.sc-meta { display: grid; gap: 1mm; font-size: 3mm; }
+.sc-meta-line { display: flex; align-items: baseline; gap: 3mm; border-top: 1px solid #000; padding: 1mm 0 0 2mm; letter-spacing: .6mm; }
+.sc-meta-line + .sc-meta-line { margin-left: 22mm; }
+.sc-meta-line:last-child { border-bottom: 1px solid #000; padding-bottom: 1mm; }
+.sc-meta-value { letter-spacing: 0; font-size: 3.4mm; }
+
+.sc-pairs { display: grid; grid-template-columns: 1fr 64mm 1fr; gap: 8mm; align-items: center; margin-top: 2mm; }
+.sc-pairs .score-box.small { width: 64mm; height: 21mm; grid-template-columns: 14mm 1fr 14mm; justify-self: center; }
+.sc-pairs .sb-game { font-size: 3mm; }
+.sc-pair { display: grid; justify-items: center; }
+.sc-pair-names { display: grid; grid-template-columns: 1fr 8mm 1fr; width: 100%; text-align: center; font-size: 4.6mm; padding-bottom: 1mm; border-bottom: 1px solid #000; white-space: nowrap; }
+.sc-pair-team { font-size: 3.2mm; margin-top: 1mm; }
+
+.sc-games { display: grid; gap: 2.4mm; margin-top: 5mm; }
+.game { border: 2px solid #000; }
+.game table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+.game td { border: 1px solid #000; height: 4.9mm; padding: 0; font-size: 2.8mm; text-align: center; overflow: hidden; white-space: nowrap; line-height: 1; }
+.game tr.shaded td { background: #d9d9d9; }
+.game-top { border-bottom: 2px solid #000; }
+.game col.g-name { width: 27mm; }
+.game col.g-team { width: 28mm; }
+.game col.g-mark { width: 6mm; }
+.game col.g-total { width: 15mm; }
+.game td.g-team { font-size: 2.6mm; white-space: normal; line-height: 1.2; }
+.game td.g-start { border-left: 3px double #000; }
+/* 外枠と重ならないように、端の線は消す */
+.game tr > td:first-child { border-left: 0; }
+.game tr > td:last-child { border-right: 0; }
+.game tr:first-child td { border-top: 0; }
+.game tr:last-child td { border-bottom: 0; }
+
+.sc-sign { display: flex; justify-content: flex-end; gap: 8mm; margin-top: auto; padding-bottom: 2mm; font-size: 3mm; }
+.sc-sign-line { display: flex; align-items: baseline; width: 70mm; border-bottom: 1px solid #000; padding-bottom: 1mm; }

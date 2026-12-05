@@ -89,11 +89,11 @@ export function fixtureState(state, fixtureId) {
   return state.fixtures[fixtureId] || { progress: PROGRESS.notStarted };
 }
 
-/** 運営実績（開始・終了・配置変更・チームの差し替え・オーダー・選手の変更）が1件でもあるか。再取り込みの可否判定に使う。 */
+/** 運営実績（開始・終了・配置変更・チームの差し替え・オーダー・選手の変更・印刷）が1件でもあるか。再取り込みの可否判定に使う。 */
 export function hasOperations(state) {
   if (Object.values(state.orders || {}).some(byTeam => Object.keys(byTeam || {}).length)) return true;
   if (Object.keys(state.players || {}).length) return true;
-  return Object.values(state.fixtures).some(fs => fs.progress !== PROGRESS.notStarted || fs.override || fs.teams);
+  return Object.values(state.fixtures).some(fs => fs.progress !== PROGRESS.notStarted || fs.override || fs.teams || fs.print);
 }
 
 export function fixtureLabel(fixture) {
@@ -1034,6 +1034,135 @@ export function applyTeamSet(index, state, op, now, options = {}) {
 }
 
 /** 参加者の端末から送れる操作 */
+// ---------------------------------------------------------------------------
+// 審判用紙の印刷（docs/06）
+// 印刷した時点のチーム・コート・オーダー（提出の時刻だけ。中身は持たない）を fs.print に控え、
+// 今と比べて「印刷済み／追加提出あり／再印刷待ち」を決める。物理的な印刷は本部が確かめて記録する。
+// ---------------------------------------------------------------------------
+
+export const PRINT_STATUS = {
+  notReady: "notReady", // オーダーがそろっていない（印刷はできる。名前は空欄）
+  ready: "ready", // 両チームのオーダーがそろって印刷待ち
+  printed: "printed", // 印刷済み（手書きで補ったものを含む）
+  added: "added", // 印刷後に、未提出だった側のオーダーが入った
+  reprint: "reprint", // 印刷後に、オーダーの中身・チーム・コートが変わった
+};
+
+export const PRINT_STATUS_LABEL = {
+  notReady: "オーダー待ち",
+  ready: "印刷待ち",
+  printed: "印刷済み",
+  added: "追加提出あり",
+  reprint: "再印刷待ち",
+};
+
+const PRINT_HOW = ["printed", "handwritten"];
+
+/** オーダーの中身が入っているか（紙受領だけで中身がないものは入っていない扱い） */
+function orderFilled(state, fixtureId, teamId) {
+  const o = orderOf(state, fixtureId, teamId);
+  return Boolean(o && Array.isArray(o.pairs));
+}
+
+/** 印刷の比べ方に使う今の状態（チーム、コート、各チームのオーダーの時刻） */
+function printSnapshot(index, state, fixture) {
+  const fs = fixtureState(state, fixture.id);
+  const p = effectivePlacement(fixture, fs);
+  const teams = participantsOf(fixture, fs).slice(0, 2).map(x => (x.type === "team" && x.teamId ? x.teamId : null));
+  const orders = {};
+  for (const t of teams) {
+    if (!t) continue;
+    const o = orderOf(state, fixture.id, t);
+    orders[t] = o && Array.isArray(o.pairs) ? o.at : null;
+  }
+  return { courtId: p ? p.courtId : null, teams, orders };
+}
+
+/**
+ * 審判用紙の状態。{ status, reasons }。reasons は再印刷・追加提出の理由の文。
+ */
+export function printStatus(index, state, fixtureId) {
+  const f = index.fixtures.get(fixtureId);
+  if (!f) return { status: PRINT_STATUS.notReady, reasons: [] };
+  const fs = fixtureState(state, fixtureId);
+  const now = printSnapshot(index, state, f);
+  const teamName = id => (id && index.teams.get(id)?.name) || "未定の枠";
+  if (!fs.print) {
+    const ready = now.teams.length === 2 && now.teams.every(t => t && orderFilled(state, fixtureId, t));
+    return { status: ready ? PRINT_STATUS.ready : PRINT_STATUS.notReady, reasons: [] };
+  }
+  const before = fs.print;
+  const changed = [];
+  const added = [];
+  const beforeTeams = list(before.teams);
+  if (now.teams.join("|") !== beforeTeams.join("|")) changed.push("印刷後にチームが差し替わりました。");
+  else {
+    for (const t of now.teams) {
+      if (!t) continue;
+      const was = before.orders ? before.orders[t] ?? null : null;
+      const is = now.orders[t] ?? null;
+      if (was === is) continue;
+      if (was === null) added.push(`印刷後に${teamName(t)}のオーダーが入りました。`);
+      else if (is === null) changed.push(`印刷後に${teamName(t)}のオーダーが取り消されました。`);
+      else changed.push(`印刷後に${teamName(t)}のオーダーが直されました。`);
+    }
+  }
+  if ((before.courtId ?? null) !== now.courtId) changed.push("印刷後にコートが変わりました。");
+  if (changed.length) return { status: PRINT_STATUS.reprint, reasons: [...changed, ...added] };
+  if (added.length) return { status: PRINT_STATUS.added, reasons: added };
+  return { status: PRINT_STATUS.printed, reasons: [] };
+}
+
+/**
+ * 印刷した・手書きで補った、の記録（複数可）。op: { ids, how: "printed" | "handwritten" }
+ * 今のチーム・コート・オーダーの時刻を控える。印刷の回数は how=printed のときだけ数える。
+ */
+export function applyPrintMark(index, state, ids, how, now) {
+  if (!ids.length) return { ok: false, errors: ["対戦を選んでください。"], warnings: [] };
+  if (PRINT_HOW.indexOf(how) < 0) return { ok: false, errors: ["記録の種類が正しくありません。"], warnings: [] };
+  const errors = [];
+  for (const id of ids) if (!index.fixtures.has(id)) errors.push(`対戦が見つかりません（${id}）。`);
+  if (errors.length) return { ok: false, errors, warnings: [] };
+  const next = clone(state);
+  const before = {};
+  for (const id of ids) {
+    const f = index.fixtures.get(id);
+    const fs = fixtureState(next, id);
+    before[id] = printStatus(index, state, id).status;
+    next.fixtures[id] = {
+      ...fs,
+      print: {
+        ...printSnapshot(index, state, f),
+        at: now,
+        how,
+        count: ((fs.print && fs.print.count) || 0) + (how === "printed" ? 1 : 0),
+      },
+    };
+  }
+  return { ok: true, state: commit(next, "printMark", ids, { how, before }, now), warnings: [] };
+}
+
+/** 印刷済みの記録を取り消す（印刷し損ねた場合など）。op: { ids } */
+export function applyPrintClear(index, state, ids, now) {
+  if (!ids.length) return { ok: false, errors: ["対戦を選んでください。"], warnings: [] };
+  const errors = [];
+  for (const id of ids) {
+    const f = index.fixtures.get(id);
+    if (!f) errors.push(`対戦が見つかりません（${id}）。`);
+    else if (!fixtureState(state, id).print) errors.push(`「${fixtureLabel(f)}」は印刷の記録がありません。`);
+  }
+  if (errors.length) return { ok: false, errors, warnings: [] };
+  const next = clone(state);
+  const before = {};
+  for (const id of ids) {
+    const fs = { ...fixtureState(next, id) };
+    before[id] = fs.print;
+    delete fs.print;
+    next.fixtures[id] = fs;
+  }
+  return { ok: true, state: commit(next, "printClear", ids, { before }, now), warnings: [] };
+}
+
 export const PUBLIC_OP_TYPES = ["orderSubmit"];
 
 /** 操作の種類（端末からGASへ送る操作。docs/13） */
@@ -1051,6 +1180,8 @@ export const OP_TYPES = [
   "orderSettings",
   "playerSet",
   "teamSet",
+  "printMark",
+  "printClear",
 ];
 
 /**
@@ -1086,6 +1217,10 @@ export function applyOp(index, state, op, now, options = {}) {
       return applyPlayerSet(index, state, op, now, options);
     case "teamSet":
       return applyTeamSet(index, state, op, now, options);
+    case "printMark":
+      return applyPrintMark(index, state, ids, String(op.how || ""), now);
+    case "printClear":
+      return applyPrintClear(index, state, ids, now);
     default:
       return { ok: false, errors: ["不明な操作です。"], warnings: [] };
   }

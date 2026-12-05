@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=Zen+Maru+Gothic:wght@700&display=swap">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./print.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -37,7 +38,7 @@
   <dialog id="nav-drawer" class="drawer" aria-label="本部の画面">
     <nav class="drawer-nav" id="drawer-nav" tabindex="-1">
       <div class="drawer-head">
-        <span class="drawer-title">本部の画面</span>
+        <span class="drawer-title">はねまわし</span>
         <button type="button" id="nav-close" class="btn-text" aria-label="メニューを閉じる">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
         </button>
@@ -84,6 +85,15 @@
         <p class="hint">対戦を選んで「対戦の編集」→「コート・時間を変える」で配置します。</p>
         <ul id="unscheduled-list" class="unsched-list"></ul>
       </section>
+      <!-- 審判用紙の印刷の状況（docs/06）。対応の要るものだけ出す -->
+      <details class="panel" id="print-panel">
+        <summary>印刷の状況 <span id="print-count" class="order-count"></span></summary>
+        <div class="order-tools">
+          <label class="order-check"><input type="checkbox" id="print-show-all"> 印刷済み・オーダー待ちも表示</label>
+          <button type="button" id="print-all-ready" class="btn-outline btn-icon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M17 12h.01"/></svg>印刷待ちをまとめて印刷</button>
+        </div>
+        <ul id="print-list" class="order-list print-list"></ul>
+      </details>
       <details class="panel" id="order-panel">
         <summary>オーダーの状況 <span id="order-count" class="order-count"></span></summary>
         <div class="order-tools">
@@ -128,6 +138,7 @@
     <!-- 取消は開始・終了の押し間違いを戻すもの。終了の近くに控えめに置く（docs/11） -->
     <button type="button" class="btn-text" id="act-undo" title="選んだ対戦の状態を1段階戻します（進行中→開始前、終了→進行中）">取消</button>
     <span class="bar-sep" aria-hidden="true"></span>
+    <button type="button" class="btn-outline btn-icon" id="act-print" title="選んだ対戦の審判用紙を印刷します（表紙＋試合ごとのスコアシート）"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M17 12h.01"/></svg>印刷</button>
     <button type="button" class="btn-outline" id="act-order" title="選んだ対戦のオーダーの確認・代理入力・紙受領">オーダー</button>
     <!-- 予定やチームを動かす操作はメニューにまとめる（docs/11） -->
     <span class="menu-wrap">
@@ -301,5 +312,7 @@
       </div>
     </form>
   </dialog>
+  <!-- 印刷する審判用紙（印刷のときだけ中身を入れる。print.css） -->
+  <div id="print-root" class="print-root" aria-hidden="true"></div>
 </body>
 </html>

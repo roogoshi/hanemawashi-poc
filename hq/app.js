@@ -8,6 +8,8 @@ import {
 import {
   PROGRESS,
   PROGRESS_LABEL,
+  PRINT_STATUS,
+  PRINT_STATUS_LABEL,
   SLOT_MINUTES,
   applyOp,
   divisionColor as divisionColorOf,
@@ -22,10 +24,12 @@ import {
   participantLabel,
   participantsOf,
   playerOf,
+  printStatus,
 } from "./model.js";
 import { createOrderUi } from "./orders-ui.js";
 import { createPlayersUi } from "./players-ui.js";
 import { createTeamsUi } from "./teams-ui.js";
+import { createPrintUi, printIconName } from "./print-ui.js";
 import { GasError, callGas, createStore, loadSettings, saveSettings } from "./store.js";
 
 const SCHEMA_URL = "../interop/operations-export-v1.schema.json";
@@ -46,6 +50,8 @@ const OP_LABEL = {
   orderSettings: "オーダーの設定",
   playerSet: "選手の追加・変更・削除",
   teamSet: "チームの差し替え",
+  printMark: "審判用紙の印刷",
+  printClear: "印刷の記録の取り消し",
 };
 
 const $ = id => document.getElementById(id);
@@ -67,6 +73,7 @@ let grid = { start: 540, end: 1080, rows: 27 };
 let orderUi = null;
 let playersUi = null;
 let teamsUi = null;
+let printUi = null;
 // 表示中のタブ（timetable / players）。アドレスの # で覚える
 let view = "timetable";
 // 表の行は20分ごとに線を引くが、位置は5分単位で計算する（1試合15分などの大会でも正しい位置と高さにする）
@@ -97,6 +104,19 @@ async function boot() {
   const shared = { getIndex: () => index, getState: () => state, runOp: (op, options) => runOp(op, options), el, clockText, icon };
   playersUi = createPlayersUi(shared);
   teamsUi = createTeamsUi(shared);
+  printUi = createPrintUi({
+    ...shared,
+    icon,
+    formatMinute,
+    toast,
+    confirm: (title, lines, okLabel) => confirmWarnings(title, lines, okLabel),
+    select: id => {
+      selected = new Set([id]);
+      lastClicked = id;
+      refreshSelection();
+      document.querySelector(`.fx[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    },
+  });
   window.addEventListener("hashchange", showView);
   bindNav();
   tickClock();
@@ -226,6 +246,7 @@ function render() {
   renderGrid();
   renderUnscheduled();
   orderUi.render();
+  printUi.render();
   renderLog();
   updateActions();
   tickClock();
@@ -314,6 +335,14 @@ function renderLegend() {
   for (const [cls, label] of [["", "オーダー未提出"], ["done", "提出済み"], ["paper", "紙受領"]]) {
     const span = el("span", "legend-ic", label);
     span.prepend(el("span", `order-dot ${cls}`.trim()));
+    box.appendChild(span);
+  }
+  // 審判用紙の印（オーダー待ちのごく薄い印と、手書き・追加提出は吹き出しで説明）
+  for (const [status, label] of [["ready", "印刷待ち"], ["printed", "印刷済み"], ["reprint", "再印刷待ち"]]) {
+    const span = el("span", "legend-ic", label);
+    const mark = el("span", `print-mark ${status}`);
+    mark.appendChild(icon(printIconName(status)));
+    span.prepend(mark);
     box.appendChild(span);
   }
   // 変更したときだけ表に出る印は後ろに置く（docs/11）
@@ -408,9 +437,11 @@ function renderFixture(f, fs, p) {
   });
 
   const icons = el("div", "icons");
-  const pr = el("span", null);
-  pr.title = "審判用紙：未印刷";
-  pr.appendChild(icon("print"));
+  // 審判用紙の印（docs/06）。色は意味ごとに揃える（docs/11）。終了した対戦は灰色
+  const ps = printStatus(index, state, f.id);
+  const pr = el("span", `print-mark ${ps.status}`);
+  pr.title = `審判用紙：${PRINT_STATUS_LABEL[ps.status]}${ps.reasons.length ? `（${ps.reasons.join(" ")}）` : ""}`;
+  pr.appendChild(icon(printIconName(ps.status)));
   icons.appendChild(pr);
   if (p.moved) {
     // 編集済みの印：時計に矢印が回るマーク（凡例で説明）。元の配置は吹き出しで見られる
@@ -496,6 +527,7 @@ function renderLog() {
       const name = id => (id ? index.teams.get(id)?.name ?? id : "未確定の枠");
       text += `（${name(entry.detail.from)} → ${name(entry.detail.to)}${entry.detail.reason ? `、${entry.detail.reason}` : ""}）`;
     }
+    if (entry.op === "printMark" && entry.detail && entry.detail.how === "handwritten") text += "（手書きで補った）";
     if (entry.op === "playerSet" && entry.detail) {
       const after = entry.detail.after || playerOf(index, state, entry.detail.playerId) || {};
       const team = index.teams.get(entry.detail.teamId)?.name ?? entry.detail.teamId;
@@ -595,10 +627,11 @@ function updateActions() {
   $("act-end").disabled = !fx.length || progress.some(p => p !== PROGRESS.inProgress);
   $("act-undo").disabled = fx.length !== 1 || progress[0] === PROGRESS.notStarted;
   $("act-order").disabled = fx.length !== 1;
+  $("act-print").disabled = !fx.length;
   $("act-edit").disabled = !fx.length;
   $("act-clear").disabled = !fx.length;
   if (busy) {
-    for (const id of ["act-start", "act-end", "act-edit", "act-undo", "act-order"]) $(id).disabled = true;
+    for (const id of ["act-start", "act-end", "act-edit", "act-undo", "act-order", "act-print"]) $(id).disabled = true;
   }
   if ($("act-edit").disabled) closeEditMenu();
   else if (!$("edit-menu").hidden) fillEditMenu();
@@ -834,10 +867,12 @@ async function submitMove(event) {
   if (ok) dialog.close();
 }
 
-function confirmWarnings(title, warnings) {
+/** 確認の画面。okLabel で実行のボタンの文言を変えられる（既定は「このまま実行」） */
+function confirmWarnings(title, warnings, okLabel = "このまま実行") {
   return new Promise(resolve => {
     const dialog = $("confirm-dialog");
     $("confirm-title").textContent = title;
+    $("confirm-ok").textContent = okLabel;
     $("confirm-list").replaceChildren(...warnings.map(w => el("li", null, w)));
     dialog.returnValue = "";
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
@@ -983,6 +1018,7 @@ function bindEvents() {
   document.addEventListener("pointerdown", event => {
     if (!event.target.closest(".menu-wrap")) closeEditMenu();
   });
+  $("act-print").addEventListener("click", () => printUi.print([...selected]));
   $("act-order").addEventListener("click", () => {
     const [id] = [...selected];
     if (id) orderUi.open(id);
@@ -1171,10 +1207,33 @@ function toast(message, isError = false) {
 const ICON_PATHS = {
   play: ["M7 5l12 7-12 7z"],
   history: ["M3 12a9 9 0 1 0 2.64-6.36L3 8", "M3 3v5h5", "M12 7v5l3 2"],
-  print: ["M7 9V3h10v6", "M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2", "M7 14h10v7H7z"],
+  // プリンター。印刷済み・要確認は右下を空けて、チェック・「！」を入れる
+  print: [
+    "M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4",
+    "M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2",
+    "M7 14h10v5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z",
+    "M17 12h.01",
+  ],
   clipboardPen: ["M9 4h6v3H9z", "M15 5h2a2 2 0 0 1 2 2v4", "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4", "M18.4 13.6l2 2L15 21h-2v-2z"],
   swapTeam: ["M4 8h13", "M14 5l3 3-3 3", "M20 16H7", "M10 13l-3 3 3 3"],
   plus: ["M12 5v14", "M5 12h14"],
+  check: ["M5 12l5 5L20 7"],
+  // 右下の記号のまわりは、プリンターの線を記号から線の太さ1本ぶん以上離す
+  printCheck: [
+    "M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4",
+    "M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 1.73 1",
+    "M12 14H7v5a2 2 0 0 0 2 2h1.5",
+    "M17 12h.01",
+    "M14.5 19l3 3 5.5-6.5",
+  ],
+  printAlert: [
+    "M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4",
+    "M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 1.73 1",
+    "M12 14H7v5a2 2 0 0 0 2 2h1.5",
+    "M17 12h.01",
+    "M20.5 14.5v5.8",
+    "M20.5 22.9h.01",
+  ],
   paper: ["M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5", "M9 13h6", "M9 17h4"],
   trash: ["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 13h10l1-13", "M9 7V4h6v3"],
   undo: ["M9 14L4 9l5-5", "M4 9h10a6 6 0 0 1 0 12h-3"],
