@@ -439,8 +439,13 @@ function renderFixture(f, fs, p) {
   const icons = el("div", "icons");
   // 審判用紙の印（docs/06）。色は意味ごとに揃える（docs/11）。終了した対戦は灰色
   const ps = printStatus(index, state, f.id);
-  const pr = el("span", `print-mark ${ps.status}`);
-  pr.title = `審判用紙：${PRINT_STATUS_LABEL[ps.status]}${ps.reasons.length ? `（${ps.reasons.join(" ")}）` : ""}`;
+  // 印を押すと、その対戦の審判用紙を印刷する（操作バーの「印刷」と同じ流れ）。Tab の止まり先は枠だけにする
+  const pr = el("button", `print-mark ${ps.status}`);
+  pr.type = "button";
+  pr.tabIndex = -1;
+  pr.title = `審判用紙：${PRINT_STATUS_LABEL[ps.status]}${ps.reasons.length ? `（${ps.reasons.join(" ")}）` : ""}
+押すと印刷します`;
+  pr.setAttribute("aria-label", `審判用紙を印刷（${PRINT_STATUS_LABEL[ps.status]}）`);
   pr.appendChild(icon(printIconName(ps.status)));
   icons.appendChild(pr);
   if (p.moved) {
@@ -633,8 +638,29 @@ function updateActions() {
   if (busy) {
     for (const id of ["act-start", "act-end", "act-edit", "act-undo", "act-order", "act-print"]) $(id).disabled = true;
   }
+  // 次にやる操作だけを塗りつぶしにする（docs/11）。複数選んだときは、選んだ中にある次の操作をすべて塗る
+  const next = new Set(fx.map(f => nextAction(f.id)));
+  for (const [id, action] of [["act-print", "print"], ["act-start", "start"], ["act-end", "end"], ["act-order", "order"]]) {
+    const on = next.has(action) && !$(id).disabled;
+    $(id).classList.toggle("btn-primary", on);
+    $(id).classList.toggle("btn-outline", !on);
+  }
   if ($("act-edit").disabled) closeEditMenu();
   else if (!$("edit-menu").hidden) fillEditMenu();
+}
+
+/**
+ * 対戦の次にやる操作（ふだんの流れ：オーダー→印刷→試合開始→終了）。
+ * 開始前：オーダーがそろっていなければ order、印刷が要れば print（印刷待ち・追加提出・再印刷待ち）、印刷済みなら start。進行中は end。終了は null
+ */
+function nextAction(id) {
+  const progress = fixtureState(state, id).progress;
+  if (progress === PROGRESS.inProgress) return "end";
+  if (progress !== PROGRESS.notStarted) return null;
+  const status = printStatus(index, state, id).status;
+  if (status === PRINT_STATUS.notReady) return "order";
+  if (status === PRINT_STATUS.printed) return "start";
+  return "print";
 }
 
 /**
@@ -971,7 +997,16 @@ async function clearData() {
 function bindEvents() {
   $("grid").addEventListener("click", event => {
     const block = event.target.closest(".fx");
-    if (block) onBlockActivate(block.dataset.id, event);
+    if (!block) return;
+    // 印刷の印：その対戦だけを選んで印刷する
+    if (event.target.closest(".print-mark")) {
+      selected = new Set([block.dataset.id]);
+      lastClicked = block.dataset.id;
+      refreshSelection();
+      printUi.print([block.dataset.id]);
+      return;
+    }
+    onBlockActivate(block.dataset.id, event);
   });
   $("grid").addEventListener("keydown", event => {
     const block = event.target.closest(".fx");

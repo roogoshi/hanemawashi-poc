@@ -1,87 +1,133 @@
 /* 審判用紙（docs/06）。既存の審判用紙（A4横）の版面に合わせる。寸法は mm で決める。
-   ふだんは隠し、印刷のときだけ #print-root の中身を出す。 */
-@page { size: A4 landscape; margin: 10mm; }
+   ふだんは隠し、印刷のときだけ #print-root の中身を出す。
+   線は細線 --thin・太線 --thick・二重線 --double の3種類（太い線はすべて同じ太さにする。docs/11） */
+/* 余白は5mm（多くのプリンターが印刷できない端3〜5mmより外側）。中身は 297−10 × 210−10 ＝ 287×200mm */
+@page { size: A4 landscape; margin: 5mm; }
 
 .print-root { display: none; }
 /* 画面で確かめるとき用（.preview を付けると画面にも出る） */
 .print-root.preview { display: block; background: #e5e5ea; padding: 10mm 0; }
-.print-root.preview .sheet { margin: 0 auto 10mm; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, .12); padding: 0; }
+.print-root.preview .sheet { margin: 0 auto 10mm; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, .12); }
+/* 長い名前の大きさを測るとき用（画面の外に置いて測る） */
+.print-root.measure { display: block; position: fixed; left: -10000mm; top: 0; }
 
 @media print {
   body > *:not(.print-root) { display: none !important; }
   body { background: #fff !important; padding: 0 !important; margin: 0 !important; }
-  .print-root { display: block !important; padding: 0 !important; background: none !important; }
+  .print-root { display: block !important; position: static !important; padding: 0 !important; background: none !important; }
   .print-root .sheet { margin: 0 !important; box-shadow: none !important; }
 }
 
 .sheet {
-  box-sizing: border-box; width: 277mm; height: 189mm; overflow: hidden;
+  --thin: .25mm;
+  --thick: .6mm;
+  /* 二重線（表紙のチーム名の下、ます目の最初のマスの右）。2本の細線と間で1本の太さになる */
+  --double: .9mm;
+  /* 用紙の中身の大きさ（@page の余白を引いた大きさ） */
+  --sheet-w: 287mm;
+  --sheet-h: 200mm;
+  box-sizing: border-box; width: var(--sheet-w); height: var(--sheet-h); overflow: hidden;
   break-after: page; page-break-after: always;
   color: #000; font-family: "Zen Kaku Gothic New", "Yu Gothic", "Meiryo", sans-serif; font-weight: 400;
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
 }
 .sheet:last-child { break-after: auto; page-break-after: auto; }
+/* 長い名前は fitPrintText で小さくする。測るために1行・はみ出しは隠す */
+.sheet .fit { white-space: nowrap; overflow: hidden; min-width: 0; }
+.sheet .fit-2 { white-space: normal; }
 
 /* スコアの枠（左右の空欄と、中央に「－」が3ゲームぶん） */
-.score-box { display: grid; grid-template-columns: 17mm 1fr 17mm; width: 88mm; border: 2px solid #000; box-sizing: border-box; }
-.sb-side + .sb-mid { border-left: 1px solid #000; }
-.sb-mid + .sb-side { border-left: 1px solid #000; }
+.score-box { display: grid; grid-template-columns: 17mm 1fr 17mm; width: 88mm; border: var(--thick) solid #000; box-sizing: border-box; }
+.sb-side + .sb-mid { border-left: var(--thin) solid #000; }
+.sb-mid + .sb-side { border-left: var(--thin) solid #000; }
 .sb-mid { display: grid; grid-template-rows: repeat(3, 1fr); }
 .sb-game { display: flex; align-items: center; justify-content: center; font-size: 4mm; }
-.sb-game + .sb-game { border-top: 1px solid #000; }
+.sb-game + .sb-game { border-top: var(--thin) solid #000; }
 
 /* 表紙 */
-.cover { display: flex; flex-direction: column; padding: 2mm 4mm 0; }
-.cv-court { text-align: right; font-size: 3.4mm; }
-.cv-court-no { display: inline-block; min-width: 4mm; text-align: center; }
-.cv-no { text-align: center; font-size: 4.6mm; margin-top: 1mm; }
-.cv-teams { display: grid; grid-template-columns: 1fr 20mm 1fr; align-items: center; margin-top: 7mm; padding-bottom: 3mm; font-size: 7mm; border-bottom: 3px double #000; }
-.cv-team { text-align: center; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.cover { display: flex; flex-direction: column; padding: 0 3mm; }
+/* 上の段はスコアシートと同じ（.sc-head・.sc-meta を使う）。試合番号は中央、コート番号は右上で大きめ */
+.cv-head { height: 20mm; }
+.cv-no { font-size: 5.6mm; }
+/* コート番号の下線は、左上の2本目（開催日）の下線と同じ高さにそろえる */
+.cv-court .sc-meta-line { box-sizing: border-box; height: 16mm; padding-bottom: 1.2mm; align-items: baseline; align-content: end; }
+/* コート番号の数字は、値の欄の中央に置く（右に余白が空きすぎないように） */
+.cv-court .sc-meta-value { font-size: 8mm; line-height: 1; text-align: center; }
+/* 試合番号は、開催日・コート番号と下をそろえる（左上と同じ高さの箱の下に置く） */
+.cv-head .sc-title { top: 0; height: 16mm; box-sizing: border-box; padding-bottom: 2mm; display: flex; align-items: flex-end; justify-content: center; }
+.cv-no { line-height: 1; }
+.cv-teams { display: grid; grid-template-columns: minmax(0, 1fr) 20mm minmax(0, 1fr); align-items: center; margin-top: 0; padding-bottom: 3mm; font-size: 7mm; border-bottom: var(--double) double #000; }
+.cv-team { text-align: center; height: 17mm; line-height: 1.2; display: flex; align-items: center; justify-content: center; }
 .cv-dash { text-align: center; }
-.cv-rows { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; padding: 3mm 0 6mm; }
-.cv-row { display: grid; grid-template-columns: 1fr 88mm 1fr; align-items: stretch; height: 38mm; max-height: calc((189mm - 45mm) / 3); }
-.cv-side { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; }
-.cv-match { font-size: 2.8mm; margin-bottom: 1mm; }
-.cv-name { font-size: 7mm; line-height: 1.2; min-height: 8.4mm; white-space: nowrap; }
+.cv-rows { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; padding: 3mm 0 2mm; }
+.cv-row { display: grid; grid-template-columns: minmax(0, 1fr) 88mm minmax(0, 1fr); align-items: stretch; height: 38mm; max-height: calc((var(--sheet-h) - 45mm) / 3); }
+.cv-side { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 1mm; padding: 0 3mm; min-width: 0; }
+.cv-match { font-size: 3.2mm; margin-bottom: 1mm; text-align: center; }
+.cv-name { font-size: 7mm; line-height: 1.2; height: 8.4mm; text-align: center; }
 
 /* スコアシート */
 .score { display: flex; flex-direction: column; padding: 0 3mm; }
-.sc-head { display: grid; grid-template-columns: 50mm 1fr 72mm; align-items: start; }
-.sc-logo { height: 14mm; display: flex; align-items: center; }
-.sc-logo img { max-height: 13mm; max-width: 48mm; object-fit: contain; }
-.sc-title { text-align: center; padding-top: 5mm; }
+/* 題と試合名は用紙の左右中央に置く（左のロゴ・右の試合番号とは重ねない幅にする） */
+.sc-head { position: relative; height: 22mm; }
+.sc-title { position: absolute; left: 0; right: 0; top: 4mm; text-align: center; pointer-events: none; }
 .sc-title-text { font-size: 5.6mm; letter-spacing: 6mm; margin-right: -6mm; }
-.sc-match { font-size: 3mm; margin-top: 1mm; }
-.sc-meta { display: grid; gap: 1mm; font-size: 3mm; }
-.sc-meta-line { display: flex; align-items: baseline; gap: 3mm; border-top: 1px solid #000; padding: 1mm 0 0 2mm; letter-spacing: .6mm; }
-.sc-meta-line + .sc-meta-line { margin-left: 22mm; }
-.sc-meta-line:last-child { border-bottom: 1px solid #000; padding-bottom: 1mm; }
-.sc-meta-value { letter-spacing: 0; font-size: 3.4mm; }
+.sc-match { font-size: 3.6mm; margin-top: 1.5mm; }
+/* 左上の大会名・開催日と、右上の試合番号・コート番号：同じ形で、下線の長さをそろえる */
+/* 左上は見出しを詰めて、大会名の欄を広く取る。左右の欄はすべて同じ幅（--meta-w）。
+   幅は「いさむちゃんファミリー杯2026」（約47mm）が元の大きさのまま1行に入る長さ。これより長い名前は少し小さくして収める */
+.sc-meta.sc-meta-left { right: auto; left: 0; }
+.sc-meta-left .sc-meta-line { grid-template-columns: 11mm 3mm 1fr; }
+.sc-meta-left .sc-meta-label { letter-spacing: .2mm; }
+.sheet { --meta-w: 66mm; }
+.sc-meta { position: absolute; right: 0; top: 0; width: var(--meta-w); display: grid; gap: 1.5mm; font-size: 3mm; }
+.sc-meta-line { display: grid; grid-template-columns: 20mm 3mm 1fr; align-items: baseline; border-bottom: var(--thin) solid #000; padding: 1mm 0 1mm 2mm; }
+.sc-meta-label { letter-spacing: .6mm; white-space: nowrap; }
+.sc-meta-value { font-size: 3.4mm; white-space: nowrap; overflow: hidden; }
 
-.sc-pairs { display: grid; grid-template-columns: 1fr 64mm 1fr; gap: 8mm; align-items: center; margin-top: 2mm; }
+.sc-pairs { display: grid; grid-template-columns: minmax(0, 1fr) 64mm minmax(0, 1fr); gap: 8mm; align-items: center; margin-top: 1mm; }
 .sc-pairs .score-box.small { width: 64mm; height: 21mm; grid-template-columns: 14mm 1fr 14mm; justify-self: center; }
 .sc-pairs .sb-game { font-size: 3mm; }
-.sc-pair { display: grid; justify-items: center; }
-.sc-pair-names { display: grid; grid-template-columns: 1fr 8mm 1fr; width: 100%; text-align: center; font-size: 4.6mm; padding-bottom: 1mm; border-bottom: 1px solid #000; white-space: nowrap; }
-.sc-pair-team { font-size: 3.2mm; margin-top: 1mm; }
+.sc-pair { display: grid; justify-items: stretch; min-width: 0; }
+.sc-pair-names { display: grid; grid-template-columns: minmax(0, 1fr) 6mm minmax(0, 1fr); align-items: center; text-align: center; font-size: 4.6mm; height: 7mm; padding-bottom: 1mm; border-bottom: var(--thin) solid #000; }
+.sc-pn { line-height: 7mm; }
+.sc-pair-team { font-size: 3.2mm; margin-top: 1mm; text-align: center; height: 4.4mm; line-height: 4.4mm; }
 
 .sc-games { display: grid; gap: 2.4mm; margin-top: 5mm; }
-.game { border: 2px solid #000; }
+/* 1ゲームの枠：外枠（上下左右）と、上の段・下の段の間は太線 */
+.game { border: var(--thick) solid #000; }
 .game table { border-collapse: collapse; table-layout: fixed; width: 100%; }
-.game td { border: 1px solid #000; height: 4.9mm; padding: 0; font-size: 2.8mm; text-align: center; overflow: hidden; white-space: nowrap; line-height: 1; }
-.game tr.shaded td { background: #d9d9d9; }
-.game-top { border-bottom: 2px solid #000; }
-.game col.g-name { width: 27mm; }
-.game col.g-team { width: 28mm; }
-.game col.g-mark { width: 6mm; }
-.game col.g-total { width: 15mm; }
-.game td.g-team { font-size: 2.6mm; white-space: normal; line-height: 1.2; }
-.game td.g-start { border-left: 3px double #000; }
-/* 外枠と重ならないように、端の線は消す */
+.game td { border: var(--thin) solid #000; height: 4.9mm; padding: 0; font-size: 2.8mm; text-align: center; overflow: hidden; white-space: nowrap; line-height: 1; }
+/* 後半のチームの行は薄い灰色（書き込みが読める薄さ） */
+.game tr.shaded td { background: #ececec; }
+.game-top { border-bottom: var(--thick) solid #000; }
+/* 列の幅はすべて1マス（--cell）の倍数にして、上の段と下の段のます目の線をそろえる。
+   上の段：名前4マス＋チーム名4マス＋印1マス＋ます目30＝39マス。下の段：ます目37＋合計2マス＝39マス */
+/* 1マス＝（用紙の幅 − 左右の余白3mm×2 − 外枠の太線×2）÷ 39 */
+.game { --cell: calc((var(--sheet-w) - 6mm - 2 * var(--thick)) / 39); }
+.game col.g-cell { width: var(--cell); }
+.game col.g-name { width: calc(var(--cell) * 4); }
+.game col.g-team { width: calc(var(--cell) * 4); }
+.game col.g-mark { width: var(--cell); }
+.game col.g-total { width: calc(var(--cell) * 2); }
+.game .cell-fit { padding: 0 .8mm; line-height: 4.6mm; }
+.game td.g-team { font-size: 2.6mm; }
+/* チーム名は2行まで折り返す（2行に入らないときだけ小さくする） */
+.game .cell-fit.fit-2 { white-space: normal; height: 9.2mm; line-height: 1.15; display: flex; align-items: center; justify-content: center; word-break: break-all; }
+/* ます目の最初のマスの右（＝印の欄とます目の境）は二重線 */
+.game td.g-start { border-left: var(--double) double #000; }
+/* 外枠・上下の段の境と重ならないように、端の線は消す（表の最初の子は colgroup なので first-of-type を使う） */
 .game tr > td:first-child { border-left: 0; }
 .game tr > td:last-child { border-right: 0; }
-.game tr:first-child td { border-top: 0; }
-.game tr:last-child td { border-bottom: 0; }
+.game tr:first-of-type td { border-top: 0; }
+.game tr:last-of-type td { border-bottom: 0; }
+/* 2行ぶんの欄（チーム名・合計）が表の下の端に届くときも、下の線を消す */
+.game tr.half td.g-team, .game tr.half td.g-total { border-bottom: 0; }
 
-.sc-sign { display: flex; justify-content: flex-end; gap: 8mm; margin-top: auto; padding-bottom: 2mm; font-size: 3mm; }
-.sc-sign-line { display: flex; align-items: baseline; width: 70mm; border-bottom: 1px solid #000; padding-bottom: 1mm; }
+/* 下の段：左にロゴ、右に署名欄 */
+.sc-sign { display: flex; justify-content: flex-end; align-items: flex-end; gap: 8mm; margin-top: auto; padding-bottom: 2mm; font-size: 3mm; }
+/* ロゴは小さめにして、まわりに余白を取る */
+.sc-logo { margin-right: auto; padding: 2mm 3mm 1mm; display: flex; align-items: flex-end; }
+.sc-logo img { max-height: 7mm; max-width: 28mm; object-fit: contain; }
+/* 白黒で印刷する前提なので、ロゴも灰色にする（カラーのまま印刷してもカラーインクを使わないように） */
+@media print { .sc-logo img { filter: grayscale(1); } }
+.sc-sign-line { display: flex; align-items: baseline; width: 70mm; border-bottom: var(--thin) solid #000; padding-bottom: 1mm; }

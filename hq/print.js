@@ -1,11 +1,11 @@
 // 審判用紙（docs/06）：既存の審判用紙（VBA_当日運営用/審判用紙_テンプレ.xls）の版面をHTMLで作り、ブラウザで印刷する。
 // 1対戦につき、表紙1枚＋試合（マッチ）ごとのスコアシート1枚。A4横。版面の寸法は print.css。
 // オーダーがない側・紙受領で中身がない側は、名前を空欄にする（手書きで補う）。
+// 名前・チーム名が長いときは、枠に収まるまで文字を小さくする（fitPrintText）。
 import {
   effectivePlacement,
   fixtureLabel,
   fixtureState,
-  matchLabel,
   orderMatchesFor,
   orderOf,
   participantLabel,
@@ -18,6 +18,10 @@ const CELLS_TOP = 30;
 const CELLS_BOTTOM = 37;
 /** ゲーム数（スコアの枠の行数）。既存の用紙と同じ3ゲーム */
 const GAMES = 3;
+/** 長い名前を小さくするときの下限（元の大きさに対する割合） */
+const FIT_MIN_RATIO = 0.45;
+
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
 /**
  * 印刷するページを作る。
@@ -25,14 +29,51 @@ const GAMES = 3;
  */
 export function buildPrintPages(index, state, fixtureIds, options = {}) {
   const frag = document.createDocumentFragment();
+  const event = eventInfo(index);
   for (const id of fixtureIds) {
     const f = index.fixtures.get(id);
     if (!f) continue;
     const sheet = sheetData(index, state, f);
+    sheet.event = event;
     frag.appendChild(coverPage(sheet));
-    sheet.matches.forEach((m, i) => frag.appendChild(scorePage(sheet, m, i, options)));
+    sheet.matches.forEach((m, i) => frag.appendChild(scorePage(sheet, i, options)));
   }
   return frag;
+}
+
+/**
+ * 長い名前・チーム名を、枠に収まるまで小さくする。
+ * 置き場所が画面に出ている（大きさを測れる）ときに呼ぶ。
+ */
+export function fitPrintText(root) {
+  for (const node of root.querySelectorAll(".fit")) {
+    node.style.fontSize = "";
+    if (!node.textContent) continue;
+    const base = parseFloat(getComputedStyle(node).fontSize);
+    let size = base;
+    while (overflows(node) && size > base * FIT_MIN_RATIO) {
+      size *= 0.94;
+      node.style.fontSize = `${size}px`;
+    }
+  }
+}
+
+/** 1行のものは横に、2行まで折り返すもの（.fit-2）は縦にはみ出しているか */
+function overflows(node) {
+  if (node.classList.contains("fit-2")) return node.scrollHeight > node.clientHeight + 0.5;
+  return node.scrollWidth > node.clientWidth + 0.5;
+}
+
+/** 大会名と開催日（「2026年12月13日（日）」） */
+function eventInfo(index) {
+  const t = (index.data && index.data.tournament) || {};
+  let date = "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t.eventDate || "");
+  if (m) {
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    date = `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日（${WEEKDAYS[d.getUTCDay()]}）`;
+  }
+  return { name: t.name || "", date };
 }
 
 /** 1対戦ぶんの用紙に載せる値 */
@@ -58,21 +99,41 @@ function sheetData(index, state, f) {
   };
 }
 
+/** 用紙に出す試合の正式名称（「第1ダブルス」）。オーダーの設定の名前（D1など）は使わない（docs/11） */
+export function officialMatchName(i) {
+  return `第${i + 1}ダブルス`;
+}
+
+/** 左上の大会名・開催日（表紙・スコアシート共通。右上の試合番号・コート番号と同じ形） */
+function eventMeta(sheet) {
+  const left = div("sc-meta sc-meta-left");
+  left.appendChild(metaLine("大会名", sheet.event.name, true));
+  left.appendChild(metaLine("開催日", sheet.event.date));
+  return left;
+}
+
 function coverPage(sheet) {
   const page = div("sheet cover");
-  const court = div("cv-court");
-  court.append("（ ", span("cv-court-no", sheet.court || "　"), " コート）");
-  page.appendChild(court);
-  page.appendChild(div("cv-no", sheet.number));
+  // 上の段はスコアシートと同じ並び：左上に大会名・開催日、中央に試合番号、右上にコート番号（大きめ）
+  const head = div("sc-head cv-head");
+  head.appendChild(eventMeta(sheet));
+  const title = div("sc-title");
+  title.appendChild(div("cv-no", sheet.number));
+  head.appendChild(title);
+  const court = div("sc-meta cv-court");
+  court.appendChild(metaLine("コート番号", sheet.court));
+  head.appendChild(court);
+  page.appendChild(head);
   const teams = div("cv-teams");
-  teams.append(div("cv-team", sheet.sides[0].team), div("cv-dash", "－"), div("cv-team", sheet.sides[1].team));
+  // チーム名は2行まで折り返し、それでも入らないときだけ小さくする
+  teams.append(div("cv-team fit fit-2", sheet.sides[0].team), div("cv-dash", "－"), div("cv-team fit fit-2", sheet.sides[1].team));
   page.appendChild(teams);
   const rows = div("cv-rows");
   sheet.matches.forEach((m, i) => {
     const row = div("cv-row");
-    row.appendChild(coverSide(matchName(m, i), sheet.sides[0].pairs[i]));
+    row.appendChild(coverSide(officialMatchName(i), sheet.sides[0].pairs[i]));
     row.appendChild(scoreBox("score-box"));
-    row.appendChild(coverSide(matchName(m, i), sheet.sides[1].pairs[i]));
+    row.appendChild(coverSide(officialMatchName(i), sheet.sides[1].pairs[i]));
     rows.appendChild(row);
   });
   page.appendChild(rows);
@@ -82,31 +143,24 @@ function coverPage(sheet) {
 function coverSide(label, pair) {
   const side = div("cv-side");
   side.appendChild(div("cv-match", label));
-  side.appendChild(div("cv-name", (pair && pair[0]) || ""));
-  side.appendChild(div("cv-name", (pair && pair[1]) || ""));
+  side.appendChild(div("cv-name fit", (pair && pair[0]) || ""));
+  side.appendChild(div("cv-name fit", (pair && pair[1]) || ""));
   return side;
 }
 
-function scorePage(sheet, m, i, options) {
+function scorePage(sheet, i, options) {
   const page = div("sheet score");
   const head = div("sc-head");
-  const logo = div("sc-logo");
-  if (options.logoUrl) {
-    const img = document.createElement("img");
-    img.src = options.logoUrl;
-    img.alt = "";
-    // 読み込めないときは枠だけにする（ロゴは大会ごとに差し替える想定）
-    img.addEventListener("error", () => img.remove());
-    logo.appendChild(img);
-  }
-  head.appendChild(logo);
+  // 左上：大会名・開催日（右上の試合番号・コート番号と同じ形）
+  head.appendChild(eventMeta(sheet));
+  // 題と試合名は用紙の左右中央に置く
   const title = div("sc-title");
   title.appendChild(div("sc-title-text", "スコアシート"));
-  title.appendChild(div("sc-match", matchName(m, i)));
+  title.appendChild(div("sc-match", officialMatchName(i)));
   head.appendChild(title);
   const meta = div("sc-meta");
-  meta.appendChild(metaLine("試合番号：", sheet.number));
-  meta.appendChild(metaLine("コート番号：", sheet.court));
+  meta.appendChild(metaLine("試合番号", sheet.number));
+  meta.appendChild(metaLine("コート番号", sheet.court));
   head.appendChild(meta);
   page.appendChild(head);
 
@@ -120,8 +174,18 @@ function scorePage(sheet, m, i, options) {
   for (let g = 0; g < GAMES; g++) games.appendChild(gameTable(sheet, i));
   page.appendChild(games);
 
+  // 下の段：左にロゴ、右に署名欄
   const sign = div("sc-sign");
-  sign.append(signLine("主審署名："), signLine("勝者署名："));
+  const logo = div("sc-logo");
+  if (options.logoUrl) {
+    const img = document.createElement("img");
+    img.src = options.logoUrl;
+    img.alt = "";
+    // 読み込めないときは枠だけにする（ロゴは大会ごとに差し替える想定）
+    img.addEventListener("error", () => img.remove());
+    logo.appendChild(img);
+  }
+  sign.append(logo, signLine("主審署名："), signLine("勝者署名："));
   page.appendChild(sign);
   return page;
 }
@@ -130,9 +194,9 @@ function scorePair(side, i) {
   const pair = side.pairs[i] || ["", ""];
   const box = div("sc-pair");
   const names = div("sc-pair-names");
-  names.append(span("sc-pn", pair[0]), span("sc-dot", "・"), span("sc-pn", pair[1]));
+  names.append(div("sc-pn fit", pair[0]), span("sc-dot", "・"), div("sc-pn fit", pair[1]));
   box.appendChild(names);
-  box.appendChild(div("sc-pair-team", side.team));
+  box.appendChild(div("sc-pair-team fit", side.team));
   return box;
 }
 
@@ -150,11 +214,10 @@ function gameTable(sheet, i) {
     for (let r = 0; r < 2; r++) {
       const tr = document.createElement("tr");
       if (shaded) tr.className = "shaded";
-      if (r === 0 && !shaded) tr.classList.add("first");
       if (r === 0 && shaded) tr.classList.add("half");
-      tr.appendChild(td("g-name", pair[r]));
+      tr.appendChild(fitCell("g-name", pair[r]));
       if (r === 0) {
-        const t = td("g-team", team);
+        const t = fitCell("g-team", team, true);
         t.rowSpan = 2;
         tr.appendChild(t);
       }
@@ -197,13 +260,9 @@ function scoreBox(className) {
   return box;
 }
 
-function matchName(m, i) {
-  return m ? matchLabel(m) : `${i + 1}試合目`;
-}
-
-function metaLine(label, value) {
+function metaLine(label, value, fit = false) {
   const line = div("sc-meta-line");
-  line.append(span("sc-meta-label", label), span("sc-meta-value", value || ""));
+  line.append(span("sc-meta-label", label), span("sc-meta-colon", "："), span(fit ? "sc-meta-value fit" : "sc-meta-value", value || ""));
   return line;
 }
 
@@ -227,6 +286,13 @@ function td(className, text) {
   const cell = document.createElement("td");
   cell.className = className;
   if (text) cell.textContent = text;
+  return cell;
+}
+
+/** 文字を小さくして収めるセル（表のセルは中身に合わせて広がるため、中に箱を置いて測る） */
+function fitCell(className, text, twoLines = false) {
+  const cell = td(className, "");
+  cell.appendChild(div(twoLines ? "cell-fit fit fit-2" : "cell-fit fit", text || ""));
   return cell;
 }
 

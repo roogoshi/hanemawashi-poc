@@ -9,7 +9,7 @@ import {
   fixtureState,
   printStatus,
 } from "./model.js";
-import { buildPrintPages } from "./print.js";
+import { buildPrintPages, fitPrintText } from "./print.js";
 
 /** 主催者のロゴ（スコアシートの左上）。大会ごとに差し替えるときは、このファイルを置き換える */
 const PRINT_LOGO_URL = "./print-logo.png";
@@ -68,6 +68,11 @@ export function createPrintUi(ctx) {
     const root = $("print-root");
     root.replaceChildren(buildPrintPages(index, state, sorted, { logoUrl: PRINT_LOGO_URL }));
     await waitImages(root);
+    // 長い名前・チーム名は、画面の外で大きさを測って枠に収める
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    root.classList.add("measure");
+    fitPrintText(root);
+    root.classList.remove("measure");
     await new Promise(resolve => {
       let done = false;
       const finish = () => {

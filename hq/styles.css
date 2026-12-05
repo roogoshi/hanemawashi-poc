@@ -402,6 +402,9 @@ dialog label.pd-field { margin-top: 0; }
    色は意味ごとに揃える：オーダー待ち＝ごく薄い灰、印刷待ち＝アクセントの濃いシアン（次にやる操作）、追加提出＝アンバー、済み（印刷済み）＝緑、やり直し（再印刷待ち）＝赤。終了した対戦は灰色 */
 .print-mark { display: inline-flex; align-items: center; }
 .fx .print-mark .ic { width: 15px; height: 15px; }
+/* 押せる印：枠や背景は出さず、押せる範囲だけ広げる（iPad で押しやすく） */
+.fx button.print-mark { font: inherit; padding: 4px; margin: -4px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.fx button.print-mark:hover { background: var(--line-soft); }
 .print-mark.notReady { color: #d9d9de; }
 .print-mark.ready { color: var(--accent-ink); }
 .print-mark.added { color: var(--amber); }

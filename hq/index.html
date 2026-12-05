@@ -92,6 +92,7 @@
           <label class="order-check"><input type="checkbox" id="print-show-all"> 印刷済み・オーダー待ちも表示</label>
           <button type="button" id="print-all-ready" class="btn-outline btn-icon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M17 12h.01"/></svg>印刷待ちをまとめて印刷</button>
         </div>
+        <p class="hint">印刷の画面では「カラー：白黒」「余白：デフォルト」「倍率：デフォルト」「ヘッダーとフッター：オフ」にしてください（インクの節約と、用紙の端が切れないようにするため）。</p>
         <ul id="print-list" class="order-list print-list"></ul>
       </details>
       <details class="panel" id="order-panel">
@@ -133,12 +134,13 @@
       <span id="selection-info" class="sel-info">未選択</span>
       <span id="selection-hint" class="sel-hint"></span>
     </span>
+    <!-- ふだんの流れ（印刷→試合開始→終了）の順に並べる（docs/11） -->
+    <button type="button" class="btn-outline" id="act-print" title="選んだ対戦の審判用紙を印刷します（表紙＋試合ごとのスコアシート）">印刷</button>
     <button type="button" class="btn-primary" id="act-start">試合開始</button>
     <button type="button" class="btn-primary" id="act-end">終了</button>
     <!-- 取消は開始・終了の押し間違いを戻すもの。終了の近くに控えめに置く（docs/11） -->
     <button type="button" class="btn-text" id="act-undo" title="選んだ対戦の状態を1段階戻します（進行中→開始前、終了→進行中）">取消</button>
     <span class="bar-sep" aria-hidden="true"></span>
-    <button type="button" class="btn-outline btn-icon" id="act-print" title="選んだ対戦の審判用紙を印刷します（表紙＋試合ごとのスコアシート）"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M17 12h.01"/></svg>印刷</button>
     <button type="button" class="btn-outline" id="act-order" title="選んだ対戦のオーダーの確認・代理入力・紙受領">オーダー</button>
     <!-- 予定やチームを動かす操作はメニューにまとめる（docs/11） -->
     <span class="menu-wrap">
