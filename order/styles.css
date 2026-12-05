@@ -77,6 +77,9 @@ button { cursor: pointer; }
 .btn-text { background: transparent; color: var(--muted); border: 0; }
 .btn-text:hover { color: var(--ink); background: var(--bg); }
 .btn-small { min-height: 36px; padding: 4px 12px; font-size: .86rem; }
+/* 頭に印を付けたボタン（本部の画面と同じ線の印） */
+.btn-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+svg.ic { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
 .status-line { color: var(--muted); text-align: center; padding: 24px 0; }
 .notice { padding: 14px 16px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-soft); }

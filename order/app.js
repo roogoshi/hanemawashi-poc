@@ -19,7 +19,9 @@ import {
   orderOf,
   orderSettingsOf,
   participantLabel,
+  participantsOf,
   teamPlayers,
+  teamTag as teamTagOf,
   validateOrder,
 } from "../hq/model.js";
 import { DEFAULT_GAS_URL } from "../hq/config.js";
@@ -186,10 +188,7 @@ function renderTeamList() {
 
 /** 部とリーグ（同名のチームを見分けるため。docs/05） */
 function teamTag(team) {
-  const division = index.divisions.get(team.divisionId)?.name || "";
-  const slot = (index.data.placementSlots || []).find(s => s.teamId === team.id);
-  const league = slot ? index.leagues.get(slot.leagueId)?.name || "" : "";
-  return [division, league].filter(Boolean).join(" ");
+  return teamTagOf(index, team);
 }
 
 // ---------------------------------------------------------------------------
@@ -222,8 +221,10 @@ function switchTab(tab) {
 function teamFixtures() {
   const out = [];
   for (const f of index.fixtures.values()) {
-    if (fixedTeamIds(f).indexOf(teamId) < 0) continue;
-    out.push({ f, p: effectivePlacement(f, fixtureState(payload.state, f.id)) });
+    // 本部がチームを差し替えた対戦は、差し替え後のチームで見る
+    const fs = fixtureState(payload.state, f.id);
+    if (fixedTeamIds(f, fs).indexOf(teamId) < 0) continue;
+    out.push({ f, p: effectivePlacement(f, fs) });
   }
   return out.sort((a, b) => (a.p ? a.p.startMinute : 1e9) - (b.p ? b.p.startMinute : 1e9));
 }
@@ -552,7 +553,8 @@ function fixtureTitle(f) {
 }
 
 function opponentLabel(f) {
-  return participantLabel(index, (f.participants || []).find(part => !(part.type === "team" && part.teamId === teamId)));
+  const parts = participantsOf(f, fixtureState(payload.state, f.id));
+  return participantLabel(index, parts.find(part => !(part.type === "team" && part.teamId === teamId)));
 }
 
 /** 「16:35〜　コート1」 */
