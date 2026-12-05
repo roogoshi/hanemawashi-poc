@@ -30,6 +30,7 @@ import { createOrderUi } from "./orders-ui.js";
 import { createPlayersUi } from "./players-ui.js";
 import { createTeamsUi } from "./teams-ui.js";
 import { createPrintUi, printIconName } from "./print-ui.js";
+import { createResultsUi } from "./results-ui.js";
 import { GasError, callGas, createStore, loadSettings, saveSettings } from "./store.js";
 
 const SCHEMA_URL = "../interop/operations-export-v1.schema.json";
@@ -52,6 +53,10 @@ const OP_LABEL = {
   teamSet: "チームの差し替え",
   printMark: "審判用紙の印刷",
   printClear: "印刷の記録の取り消し",
+  resultSet: "結果の入力",
+  resultClear: "結果の取り消し",
+  resultSettings: "結果の設定",
+  rankSet: "順位の判断",
 };
 
 const $ = id => document.getElementById(id);
@@ -74,7 +79,8 @@ let orderUi = null;
 let playersUi = null;
 let teamsUi = null;
 let printUi = null;
-// 表示中のタブ（timetable / players）。アドレスの # で覚える
+let resultsUi = null;
+// 表示中のタブ（timetable / results / players）。アドレスの # で覚える
 let view = "timetable";
 // 表の行は20分ごとに線を引くが、位置は5分単位で計算する（1試合15分などの大会でも正しい位置と高さにする）
 const GRID_STEP = 5;
@@ -117,6 +123,7 @@ async function boot() {
       document.querySelector(`.fx[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     },
   });
+  resultsUi = createResultsUi({ ...shared, formatMinute, toast });
   window.addEventListener("hashchange", showView);
   bindNav();
   tickClock();
@@ -178,6 +185,7 @@ function setData(data, nextState) {
 function showEmpty() {
   $("board").hidden = true;
   $("players-view").hidden = true;
+  $("results-view").hidden = true;
   $("nav-open").hidden = true;
   $("view-name").textContent = "";
   $("actionbar").hidden = false;
@@ -187,12 +195,13 @@ function showEmpty() {
 
 const VIEW_NAME = {
   timetable: "タイムテーブル",
+  results: "結果",
   players: "選手",
 };
 
-/** アドレスの # に合わせて画面を切り替える（#players：選手、ほか：タイムテーブル） */
+/** アドレスの # に合わせて画面を切り替える（#results：結果、#players：選手、ほか：タイムテーブル） */
 function showView() {
-  view = location.hash === "#players" ? "players" : "timetable";
+  view = location.hash === "#players" ? "players" : location.hash === "#results" ? "results" : "timetable";
   for (const link of document.querySelectorAll("#nav-drawer [data-view]")) {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -204,7 +213,8 @@ function showView() {
   closeEditMenu();
   $("board").hidden = view !== "timetable";
   $("players-view").hidden = view !== "players";
-  // 操作バーはタイムテーブルの対戦を操作するもの。選手のタブでは出さない
+  $("results-view").hidden = view !== "results";
+  // 操作バーはタイムテーブルの対戦を操作するもの。結果・選手のタブでは出さない
   $("actionbar").hidden = view !== "timetable";
   reserveBarSpace();
   render();
@@ -239,6 +249,10 @@ function closeNav() {
 function render() {
   if (view === "players") {
     playersUi.render();
+    return;
+  }
+  if (view === "results") {
+    resultsUi.render();
     return;
   }
   computeGridRange();
@@ -346,7 +360,7 @@ function renderLegend() {
     box.appendChild(span);
   }
   // 変更したときだけ表に出る印は後ろに置く（docs/11）
-  const movedLegend = el("span", "legend-ic", "編集済み（コート・時間を変更）");
+  const movedLegend = el("span", "legend-ic", "編集済み");
   movedLegend.prepend(icon("history"));
   box.appendChild(movedLegend);
   const teamLegend = el("span", "legend-ic", "チーム差し替え");
@@ -354,7 +368,8 @@ function renderLegend() {
   box.appendChild(teamLegend);
   const counts = { notStarted: 0, inProgress: 0, finished: 0 };
   for (const f of index.fixtures.values()) counts[fixtureState(state, f.id).progress]++;
-  box.appendChild(el("span", null, `開始前 ${counts.notStarted}／進行中 ${counts.inProgress}／終了 ${counts.finished}（全${index.fixtures.size}対戦）`));
+  // 進み具合の件数は凡例と分けて右に置く
+  box.appendChild(el("span", "legend-count", `開始前 ${counts.notStarted}／進行中 ${counts.inProgress}／終了 ${counts.finished}（全${index.fixtures.size}対戦）`));
 }
 
 function renderGrid() {
@@ -368,7 +383,7 @@ function renderGrid() {
   place(corner, 1, 1);
   frag.appendChild(corner);
   courts.forEach((courtId, ci) => {
-    const head = el("div", "cell-head", `コート ${index.courts.get(courtId).name}`);
+    const head = el("div", "cell-head", `${index.courts.get(courtId).name}コート`);
     head.setAttribute("role", "columnheader");
     place(head, ci + 2, 1);
     frag.appendChild(head);
@@ -449,15 +464,22 @@ function renderFixture(f, fs, p) {
   pr.appendChild(icon(printIconName(ps.status)));
   icons.appendChild(pr);
   if (p.moved) {
-    // 編集済みの印：時計に矢印が回るマーク（凡例で説明）。元の配置は吹き出しで見られる
+    // 編集済みの印（コート・時間を変えた対戦だけ。オーダー・チームの変更は別の印）：時計に矢印が回るマーク（凡例で説明）。元の配置は吹き出しで見られる
     const moved = el("span", "moved");
     moved.appendChild(icon("history"));
     const base = basePlacement(f);
-    moved.title = `編集済み（元の予定：${base ? `コート${index.courts.get(base.courtId)?.name ?? base.courtId} ${formatMinute(base.startMinute)}` : "未配置"}）`;
+    moved.title = `編集済み（元の予定：${base ? `${index.courts.get(base.courtId)?.name ?? base.courtId}コート ${formatMinute(base.startMinute)}` : "未配置"}）`;
     icons.appendChild(moved);
   }
-  if (fs.progress === PROGRESS.finished) {
-    const rm = el("span", "result-missing");
+  // 結果（docs/04）：入れたら「2－1」（左のチームから見たマッチの数）、終了して未入力なら押せる「結果未入力」
+  const score = resultsUi.scoreText(f.id);
+  if (score) {
+    icons.appendChild(el("span", "result-score", score));
+  } else if (fs.progress === PROGRESS.finished) {
+    const rm = el("button", "result-missing");
+    rm.type = "button";
+    rm.tabIndex = -1;
+    rm.title = "押すと結果を入れます";
     rm.appendChild(icon("clipboardPen"));
     rm.appendChild(document.createTextNode("結果未入力"));
     icons.appendChild(rm);
@@ -478,13 +500,13 @@ function renderFixture(f, fs, p) {
   // マウスを乗せたときの説明：予定と、実際に試合をした時間
   const tip = [
     fixtureTitle(f),
-    `予定：コート${index.courts.get(p.courtId)?.name} ${formatMinute(p.startMinute)}〜${formatMinute(p.endMinute)}`,
+    `予定：${index.courts.get(p.courtId)?.name}コート ${formatMinute(p.startMinute)}〜${formatMinute(p.endMinute)}`,
   ];
   if (played) tip.push(`実際：${played}`);
   const est = estimatedStart(index, state, f.id);
   if (est) tip.push(`見込み：${formatMinute(est.startMinute)}ごろ（コートの進みが約${Math.abs(est.offsetMinutes)}分${est.offsetMinutes < 0 ? "早い" : "遅れ"}）`);
   block.title = tip.join("\n");
-  block.setAttribute("aria-label", `${fixtureLabel(f)}、${sideNames}、コート${index.courts.get(p.courtId)?.name}、${formatMinute(p.startMinute)}〜${formatMinute(p.endMinute)}、${PROGRESS_LABEL[fs.progress]}${played ? ` ${played}` : ""}`);
+  block.setAttribute("aria-label", `${fixtureLabel(f)}、${sideNames}、${index.courts.get(p.courtId)?.name}コート、${formatMinute(p.startMinute)}〜${formatMinute(p.endMinute)}、${PROGRESS_LABEL[fs.progress]}${played ? ` ${played}` : ""}`);
   return block;
 }
 
@@ -514,14 +536,14 @@ function renderLog() {
     if (entry.op === "move" && entry.detail) {
       const c = id => index.courts.get(id)?.name ?? id;
       const from = entry.detail.from;
-      text += `（${from ? `コート${c(from.courtId)} ${formatMinute(from.startMinute)}` : "未配置"} → コート${c(entry.detail.to.courtId)} ${formatMinute(entry.detail.to.startMinute)}）`;
+      text += `（${from ? `${c(from.courtId)}コート ${formatMinute(from.startMinute)}` : "未配置"} → ${c(entry.detail.to.courtId)}コート ${formatMinute(entry.detail.to.startMinute)}）`;
     }
     if (entry.op === "shift" && entry.detail && Number.isInteger(entry.detail.deltaMinutes)) {
       text += `（${shiftText(entry.detail.deltaMinutes)}）`;
     }
     if (entry.op === "swap" && entry.detail && Array.isArray(entry.detail.from)) {
       const c = id => index.courts.get(id)?.name ?? id;
-      const at = p => `コート${c(p.courtId)} ${formatMinute(p.startMinute)}`;
+      const at = p => `${c(p.courtId)}コート ${formatMinute(p.startMinute)}`;
       const [a, b] = entry.detail.from;
       text += `（${at(a)} ⇄ ${at(b)}）`;
     }
@@ -533,6 +555,16 @@ function renderLog() {
       text += `（${name(entry.detail.from)} → ${name(entry.detail.to)}${entry.detail.reason ? `、${entry.detail.reason}` : ""}）`;
     }
     if (entry.op === "printMark" && entry.detail && entry.detail.how === "handwritten") text += "（手書きで補った）";
+    if (entry.op === "resultSet" && entry.detail && entry.detail.score) text += `（${entry.detail.score}${entry.detail.before ? "、修正" : ""}）`;
+    if (entry.op === "rankSet" && entry.detail) {
+      const league = index.leagues.get(entry.detail.leagueId);
+      const name = t => index.teams.get(t)?.name ?? t;
+      // ranks は同率の組の中の順番（1から）。表の順位と取り違えないよう、上から順に「→」でつなぐ（同じ順番は「＝」）
+      const r = entry.detail.ranks;
+      const order = r ? entry.detail.teams.slice().sort((a, b) => r[a] - r[b]) : [];
+      const chain = order.map((t, i) => (i ? (r[t] === r[order[i - 1]] ? " ＝ " : " → ") : "") + name(t)).join("");
+      text += `${league ? `${index.divisions.get(league.divisionId)?.name ?? ""}${league.name}` : ""}（${r ? chain : "取り消し"}）`;
+    }
     if (entry.op === "playerSet" && entry.detail) {
       const after = entry.detail.after || playerOf(index, state, entry.detail.playerId) || {};
       const team = index.teams.get(entry.detail.teamId)?.name ?? entry.detail.teamId;
@@ -632,15 +664,17 @@ function updateActions() {
   $("act-end").disabled = !fx.length || progress.some(p => p !== PROGRESS.inProgress);
   $("act-undo").disabled = fx.length !== 1 || progress[0] === PROGRESS.notStarted;
   $("act-order").disabled = fx.length !== 1;
+  $("act-result").disabled = fx.length !== 1 || Boolean(resultsUi.canEnter(fx[0].id));
+  $("act-result").title = fx.length === 1 && resultsUi.canEnter(fx[0].id) ? resultsUi.canEnter(fx[0].id) : "選んだ対戦の結果を入れる・直す";
   $("act-print").disabled = !fx.length;
   $("act-edit").disabled = !fx.length;
   $("act-clear").disabled = !fx.length;
   if (busy) {
-    for (const id of ["act-start", "act-end", "act-edit", "act-undo", "act-order", "act-print"]) $(id).disabled = true;
+    for (const id of ["act-start", "act-end", "act-edit", "act-undo", "act-order", "act-print", "act-result"]) $(id).disabled = true;
   }
   // 次にやる操作だけを塗りつぶしにする（docs/11）。複数選んだときは、選んだ中にある次の操作をすべて塗る
   const next = new Set(fx.map(f => nextAction(f.id)));
-  for (const [id, action] of [["act-print", "print"], ["act-start", "start"], ["act-end", "end"], ["act-order", "order"]]) {
+  for (const [id, action] of [["act-print", "print"], ["act-start", "start"], ["act-end", "end"], ["act-order", "order"], ["act-result", "result"]]) {
     const on = next.has(action) && !$(id).disabled;
     $(id).classList.toggle("btn-primary", on);
     $(id).classList.toggle("btn-outline", !on);
@@ -650,12 +684,15 @@ function updateActions() {
 }
 
 /**
- * 対戦の次にやる操作（ふだんの流れ：オーダー→印刷→試合開始→終了）。
- * 開始前：オーダーがそろっていなければ order、印刷が要れば print（印刷待ち・追加提出・再印刷待ち）、印刷済みなら start。進行中は end。終了は null
+ * 対戦の次にやる操作（ふだんの流れ：オーダー→印刷→試合開始→終了→結果）。
+ * 開始前：オーダーがそろっていなければ order、印刷が要れば print（印刷待ち・追加提出・再印刷待ち）、印刷済みなら start。
+ * 進行中は end。終了して結果がなければ result、結果があれば null
  */
 function nextAction(id) {
-  const progress = fixtureState(state, id).progress;
+  const fs = fixtureState(state, id);
+  const progress = fs.progress;
   if (progress === PROGRESS.inProgress) return "end";
+  if (progress === PROGRESS.finished) return fs.result ? null : "result";
   if (progress !== PROGRESS.notStarted) return null;
   const status = printStatus(index, state, id).status;
   if (status === PRINT_STATUS.notReady) return "order";
@@ -831,7 +868,7 @@ function openShift() {
   list.replaceChildren(...ids.map(id => {
     const f = index.fixtures.get(id);
     const p = effectivePlacement(f, fixtureState(state, id));
-    return el("li", null, `${fixtureLabel(f)}（コート${index.courts.get(p.courtId)?.name} ${formatMinute(p.startMinute)}）`);
+    return el("li", null, `${fixtureLabel(f)}（${index.courts.get(p.courtId)?.name}コート ${formatMinute(p.startMinute)}）`);
   }));
   const options = [];
   for (let d = -120; d <= 120; d += SLOT_MINUTES) {
@@ -865,9 +902,9 @@ function openMove() {
   // 未配置の対戦は、仮に置いたときの所要時間を使う
   const duration = p ? p.endMinute - p.startMinute
     : (base ? base.endMinute - base.startMinute : effectivePlacement(f, { override: { courtId: index.courtOrder[0], startMinute: 0 } }).endMinute);
-  $("move-target").textContent = `${fixtureLabel(f)}（現在：${p ? `コート${index.courts.get(p.courtId)?.name} ${formatMinute(p.startMinute)}` : "未配置"}）`;
+  $("move-target").textContent = `${fixtureLabel(f)}（現在：${p ? `${index.courts.get(p.courtId)?.name}コート ${formatMinute(p.startMinute)}` : "未配置"}）`;
   const courtSel = $("move-court");
-  courtSel.replaceChildren(...index.courtOrder.map(cid => option(cid, `コート ${index.courts.get(cid).name}`, p && p.courtId === cid)));
+  courtSel.replaceChildren(...index.courtOrder.map(cid => option(cid, `${index.courts.get(cid).name}コート`, p && p.courtId === cid)));
   const timeSel = $("move-time");
   const options = [];
   for (let m = grid.start; m + duration <= grid.end + 120; m += SLOT_MINUTES) {
@@ -1006,6 +1043,14 @@ function bindEvents() {
       printUi.print([block.dataset.id]);
       return;
     }
+    // 結果未入力の印：その対戦の結果を入れる
+    if (event.target.closest(".result-missing")) {
+      selected = new Set([block.dataset.id]);
+      lastClicked = block.dataset.id;
+      refreshSelection();
+      resultsUi.open(block.dataset.id);
+      return;
+    }
     onBlockActivate(block.dataset.id, event);
   });
   $("grid").addEventListener("keydown", event => {
@@ -1057,6 +1102,10 @@ function bindEvents() {
   $("act-order").addEventListener("click", () => {
     const [id] = [...selected];
     if (id) orderUi.open(id);
+  });
+  $("act-result").addEventListener("click", () => {
+    const [id] = [...selected];
+    if (id) resultsUi.open(id);
   });
   // ダブルクリック（タッチではダブルタップ）でもオーダー画面を開く
   $("grid").addEventListener("dblclick", event => {

@@ -81,6 +81,8 @@ export function initialState(data) {
     orders: {},
     orderSettings: null,
     players: {},
+    resultSettings: null,
+    rankDecisions: {},
     log: [],
   };
 }
@@ -89,11 +91,12 @@ export function fixtureState(state, fixtureId) {
   return state.fixtures[fixtureId] || { progress: PROGRESS.notStarted };
 }
 
-/** 運営実績（開始・終了・配置変更・チームの差し替え・オーダー・選手の変更・印刷）が1件でもあるか。再取り込みの可否判定に使う。 */
+/** 運営実績（開始・終了・配置変更・チームの差し替え・オーダー・選手の変更・印刷・結果・順位の判断）が1件でもあるか。再取り込みの可否判定に使う。 */
 export function hasOperations(state) {
+  if (Object.keys(state.rankDecisions || {}).length) return true;
   if (Object.values(state.orders || {}).some(byTeam => Object.keys(byTeam || {}).length)) return true;
   if (Object.keys(state.players || {}).length) return true;
-  return Object.values(state.fixtures).some(fs => fs.progress !== PROGRESS.notStarted || fs.override || fs.teams || fs.print);
+  return Object.values(state.fixtures).some(fs => fs.progress !== PROGRESS.notStarted || fs.override || fs.teams || fs.print || fs.result);
 }
 
 export function fixtureLabel(fixture) {
@@ -223,9 +226,9 @@ export function applyStart(index, state, ids, now, options = {}) {
     }
     const courtName = index.courts.get(p.courtId)?.name ?? p.courtId;
     if (busyCourts.has(p.courtId)) {
-      errors.push(`コート${courtName}は「${fixtureLabel(busyCourts.get(p.courtId))}」が進行中のため、「${label}」を開始できません。`);
+      errors.push(`${courtName}コートは「${fixtureLabel(busyCourts.get(p.courtId))}」が進行中のため、「${label}」を開始できません。`);
     } else if (plannedCourts.has(p.courtId)) {
-      errors.push(`コート${courtName}で「${fixtureLabel(plannedCourts.get(p.courtId))}」と「${label}」を同時に開始しようとしています。`);
+      errors.push(`${courtName}コートで「${fixtureLabel(plannedCourts.get(p.courtId))}」と「${label}」を同時に開始しようとしています。`);
     }
     plannedCourts.set(p.courtId, f);
     for (const t of fixedTeamIds(f, fs)) {
@@ -333,7 +336,7 @@ export function applyMove(index, state, id, target, now, options = {}) {
     const op = effectivePlacement(other, ofs);
     if (!op || !overlaps(op, moved)) continue;
     if (op.courtId === moved.courtId) {
-      errors.push(`移動先のコート${index.courts.get(op.courtId)?.name ?? op.courtId}は「${fixtureLabel(other)}」と時間が重なります。`);
+      errors.push(`移動先の${index.courts.get(op.courtId)?.name ?? op.courtId}コートは「${fixtureLabel(other)}」と時間が重なります。`);
     }
     for (const t of fixedTeamIds(other, ofs)) {
       if (teams.has(t)) warnings.push(`「${index.teams.get(t)?.name ?? t}」が「${fixtureLabel(other)}」と時間重複します。`);
@@ -386,7 +389,7 @@ function checkPlacements(index, state, moves, verb) {
   const compare = (f, p, other, op) => {
     if (!overlaps(p, op)) return;
     if (p.courtId === op.courtId) {
-      errors.push(`${verb}「${fixtureLabel(f)}」がコート${courtName(p.courtId)}で「${fixtureLabel(other)}」と時間が重なります。`);
+      errors.push(`${verb}「${fixtureLabel(f)}」が${courtName(p.courtId)}コートで「${fixtureLabel(other)}」と時間が重なります。`);
     }
     const teams = new Set(teamsOf(state, f));
     for (const t of teamsOf(state, other)) {
@@ -1163,6 +1166,426 @@ export function applyPrintClear(index, state, ids, now) {
   return { ok: true, state: commit(next, "printClear", ids, { before }, now), warnings: [] };
 }
 
+// ---------------------------------------------------------------------------
+// 結果・順位（docs/07）。結果は対戦の状態（fixtures[id].result）に持つ。終了の操作とは独立（docs/04）
+// ---------------------------------------------------------------------------
+
+/** マッチの結果の種類。通常／途中棄権（入れた点数＋勝者）／不戦勝（点数なし＋勝者）／未実施（打ち切りなど。勝者なし） */
+export const MATCH_STATUS = {
+  played: "played",
+  retired: "retired",
+  walkover: "walkover",
+  notPlayed: "notPlayed",
+};
+
+export const MATCH_STATUS_LABEL = {
+  played: "通常",
+  retired: "途中棄権",
+  walkover: "不戦勝",
+  notPlayed: "未実施",
+};
+
+/** 順位の基準（docs/07 の用語）。大きいほうが上 */
+export const RANK_CRITERIA = {
+  teamWins: "チーム勝利数",
+  teamDiff: "チーム勝敗差",
+  teamRate: "チーム勝率",
+  matchesWon: "取得マッチ数",
+  matchDiff: "得失マッチ差",
+  matchRate: "取得マッチ率",
+  gamesWon: "取得ゲーム数",
+  gameDiff: "得失ゲーム差",
+  gameRate: "取得ゲーム率",
+  pointDiff: "得失点差",
+  pointRate: "取得ポイント率",
+};
+
+/** 結果の設定の初期値（12/13大会：3ゲーム・15点・21点で打ち切り。順位は勝利数→マッチ率→ゲーム率→ポイント率。docs/11） */
+export function defaultResultSettings() {
+  return {
+    games: 3,
+    points: 15,
+    cap: 21,
+    criteria: [
+      "teamWins",
+      "matchRate",
+      "gameRate",
+      "pointRate",
+    ],
+  };
+}
+
+export function resultSettingsOf(index, state) {
+  return (state && state.resultSettings) || defaultResultSettings();
+}
+
+/** 設定の形を確かめる。正しくなければエラーの文の配列を返す */
+export function checkResultSettings(settings) {
+  const errors = [];
+  if (!settings) return ["設定がありません。"];
+  const { games, points, cap, criteria } = settings;
+  if (!(Number.isInteger(games) && games >= 1 && games <= 9 && games % 2 === 1)) errors.push("ゲーム数は1〜9の奇数にしてください。");
+  if (!(Number.isInteger(points) && points >= 1 && points <= 99)) errors.push("1ゲームの点数は1〜99にしてください。");
+  if (!(Number.isInteger(cap) && cap >= points && cap <= 99)) errors.push("打ち切りの点数は、1ゲームの点数以上99以下にしてください。");
+  if (!Array.isArray(criteria) || !criteria.length) errors.push("順位の基準を1つ以上選んでください。");
+  else {
+    if (criteria.some(c => !RANK_CRITERIA[c])) errors.push("順位の基準が正しくありません。");
+    if (new Set(criteria).size !== criteria.length) errors.push("順位の基準が重なっています。");
+  }
+  return errors;
+}
+
+export function applyResultSettings(index, state, op, now) {
+  const errors = checkResultSettings(op.settings);
+  if (errors.length) return { ok: false, errors, warnings: [] };
+  const next = clone(state);
+  const s = op.settings;
+  next.resultSettings = { games: s.games, points: s.points, cap: s.cap, criteria: s.criteria.slice() };
+  return { ok: true, state: commit(next, "resultSettings", [], null, now), warnings: [] };
+}
+
+/** 終わったゲームとして正しい点数か。正しければ null、正しくなければ理由の文 */
+export function gameProblem(a, b, rules) {
+  const w = Math.max(a, b);
+  const l = Math.min(a, b);
+  const { points, cap } = rules;
+  if (w === l) return `${a}－${b}は同点です。`;
+  if (cap === points) return w === points ? null : `${a}－${b}は${points}点のゲームになっていません。`;
+  if (w === points && l <= points - 2) return null;
+  if (w === cap && l === cap - 1) return null;
+  if (w > points && w <= cap && w - l === 2) return null;
+  if (w < points) return `${a}－${b}はまだ${points}点に届いていません。`;
+  return `${a}－${b}は点数がルール（${points}点、${points - 1}オールからは2点差、${cap}点で打ち切り）に合いません。`;
+}
+
+/**
+ * 1マッチの勝敗と、取ったゲーム・点数を数える。
+ * { winner: 0|1|null, games: [左, 右], points: [左, 右], problems: [文] }
+ */
+export function matchOutcome(m, rules) {
+  const out = { winner: null, games: [0, 0], points: [0, 0], problems: [] };
+  if (!m) return out;
+  const need = Math.ceil(rules.games / 2);
+  const games = list(m.games);
+  games.forEach((g, i) => {
+    const [a, b] = g;
+    out.points[0] += a;
+    out.points[1] += b;
+    const problem = gameProblem(a, b, rules);
+    if (problem && m.status === MATCH_STATUS.played) out.problems.push(`${i + 1}ゲーム目：${problem}`);
+    // 途中棄権の最後のゲームは途中の点数なので、勝ち負けに数えない
+    const unfinished = m.status === MATCH_STATUS.retired && i === games.length - 1 && problem;
+    if (a !== b && !unfinished) out.games[a > b ? 0 : 1] += 1;
+  });
+  if (m.status === MATCH_STATUS.played) {
+    if (games.length > rules.games) out.problems.push(`ゲームが${rules.games}ゲームより多く入っています。`);
+    // 勝負が決まったあとのゲームは、点数の入れ間違い
+    const won = [0, 0];
+    games.forEach((g, i) => {
+      if (won[0] >= need || won[1] >= need) out.problems.push(`${i + 1}ゲーム目：勝負が決まったあとのゲームです。`);
+      if (g[0] !== g[1]) won[g[0] > g[1] ? 0 : 1] += 1;
+    });
+    if (out.games[0] >= need && out.games[0] > out.games[1]) out.winner = 0;
+    else if (out.games[1] >= need && out.games[1] > out.games[0]) out.winner = 1;
+    else out.problems.push(`勝負が決まっていません（${need}ゲーム先取）。`);
+  } else if (m.status === MATCH_STATUS.retired || m.status === MATCH_STATUS.walkover) {
+    out.winner = m.winner === 0 || m.winner === 1 ? m.winner : null;
+  }
+  return out;
+}
+
+/** 対戦の結果のまとめ。結果がなければ null。winner は勝ったチームの側（0|1）、引き分けは null */
+export function fixtureResult(index, state, fixtureId) {
+  const fs = fixtureState(state, fixtureId);
+  if (!fs.result) return null;
+  const rules = resultSettingsOf(index, state);
+  const matches = list(fs.result.matches).map(m => matchOutcome(m, rules));
+  const sum = key => [0, 1].map(i => matches.reduce((n, m) => n + m[key][i], 0));
+  const matchWins = [0, 1].map(i => matches.filter(m => m.winner === i).length);
+  return {
+    teams: list(fs.result.teams),
+    matches,
+    matchWins,
+    games: sum("games"),
+    points: sum("points"),
+    winner: matchWins[0] > matchWins[1] ? 0 : matchWins[1] > matchWins[0] ? 1 : null,
+    problems: matches.flatMap((m, i) => m.problems.map(p => `${i + 1}試合目 ${p}`)),
+  };
+}
+
+const MAX_POINT = 99;
+
+/** 送られた結果の形を整える。形が正しくなければ errors に足す */
+function normalizeResultMatches(raw, count, rules, errors) {
+  if (!Array.isArray(raw) || raw.length !== count) {
+    errors.push(`試合の数が合いません（${count}試合）。`);
+    return [];
+  }
+  return raw.map((m, i) => {
+    const where = `${i + 1}試合目`;
+    const status = m && MATCH_STATUS[m.status] ? m.status : null;
+    if (!status) {
+      errors.push(`${where}の結果の種類が正しくありません。`);
+      return { status: MATCH_STATUS.notPlayed, games: [] };
+    }
+    const games = Array.isArray(m.games) ? m.games : [];
+    const ok = games.every(g => Array.isArray(g) && g.length === 2 && g.every(v => Number.isInteger(v) && v >= 0 && v <= MAX_POINT));
+    if (!ok) errors.push(`${where}の点数は0〜${MAX_POINT}の整数で入れてください。`);
+    if (games.length > rules.games) errors.push(`${where}のゲームが${rules.games}ゲームより多く入っています。`);
+    if ((status === MATCH_STATUS.walkover || status === MATCH_STATUS.notPlayed) && games.length) {
+      errors.push(`${where}は${MATCH_STATUS_LABEL[status]}なので、点数は入れません。`);
+    }
+    if (status === MATCH_STATUS.played && !games.length) errors.push(`${where}の点数を入れてください。`);
+    const out = { status, games: ok ? games.map(g => [g[0], g[1]]) : [] };
+    if (status === MATCH_STATUS.retired || status === MATCH_STATUS.walkover) {
+      if (m.winner !== 0 && m.winner !== 1) errors.push(`${where}の勝ったペアを選んでください。`);
+      else out.winner = m.winner;
+    }
+    return out;
+  });
+}
+
+/**
+ * 結果の保存・修正（本部）。op: { fixtureId, matches: [{ status, games: [[左, 右], …], winner? }] }
+ * 点数がルールに合わない・勝負が決まらない・開始前などは警告（force で保存）。前の結果は履歴に残す。
+ * 開始・終了の状態は変えない（docs/07）。
+ */
+export function applyResultSet(index, state, op, now, options = {}) {
+  const f = index.fixtures.get(String(op.fixtureId || ""));
+  if (!f) return { ok: false, errors: ["対戦が見つかりません。"], warnings: [] };
+  const fs = fixtureState(state, f.id);
+  const label = fixtureLabel(f);
+  const teams = participantsOf(f, fs).slice(0, 2).map(p => (p.type === "team" && p.teamId ? p.teamId : null));
+  if (teams.length !== 2 || teams.some(t => !t)) return { ok: false, errors: [`「${label}」は出場チームが決まっていないため、結果を入れられません。`], warnings: [] };
+  const rules = resultSettingsOf(index, state);
+  const errors = [];
+  const matches = normalizeResultMatches(op.matches, orderMatchesFor(index, state, f.id).length, rules, errors);
+  if (errors.length) return { ok: false, errors, warnings: [] };
+  const warnings = [];
+  if (fs.progress === PROGRESS.notStarted) warnings.push(`「${label}」はまだ開始していません。`);
+  const outcomes = matches.map(m => matchOutcome(m, rules));
+  outcomes.forEach((o, i) => o.problems.forEach(p => warnings.push(`${i + 1}試合目 ${p}`)));
+  if (matches.every(m => m.status === MATCH_STATUS.notPlayed)) warnings.push("すべての試合が未実施です。");
+  const wins = [0, 1].map(i => outcomes.filter(o => o.winner === i).length);
+  if (wins[0] === wins[1] && !warnings.length) warnings.push(`勝ったマッチの数が同じです（${wins[0]}－${wins[1]}）。引き分けとして保存します。`);
+  if (warnings.length && !options.force) return { ok: false, needsConfirm: true, errors: [], warnings };
+  const next = clone(state);
+  const before = fs.result || null;
+  next.fixtures[f.id] = { ...fixtureState(next, f.id), result: { teams, matches, at: now } };
+  const detail = { before, score: `${wins[0]}－${wins[1]}` };
+  if (warnings.length) detail.warnings = warnings;
+  return { ok: true, state: commit(next, "resultSet", [f.id], detail, now), warnings };
+}
+
+/** 結果の取り消し（入れ間違いなど）。前の結果は履歴に残す */
+export function applyResultClear(index, state, op, now) {
+  const f = index.fixtures.get(String(op.fixtureId || ""));
+  if (!f) return { ok: false, errors: ["対戦が見つかりません。"], warnings: [] };
+  const fs = fixtureState(state, f.id);
+  if (!fs.result) return { ok: false, errors: [`「${fixtureLabel(f)}」は結果がありません。`], warnings: [] };
+  const next = clone(state);
+  const changed = { ...fixtureState(next, f.id) };
+  delete changed.result;
+  next.fixtures[f.id] = changed;
+  return { ok: true, state: commit(next, "resultClear", [f.id], { before: fs.result }, now), warnings: [] };
+}
+
+/** リーグのチーム（配置枠の順。空き枠は除く） */
+export function leagueTeams(index, leagueId) {
+  return list(index.data.placementSlots)
+    .filter(s => s.leagueId === leagueId && s.teamId)
+    .sort((a, b) => a.position - b.position)
+    .map(s => s.teamId);
+}
+
+/** リーグ戦の対戦（予選リーグなど、段階の種類が league のもの） */
+export function leagueFixtures(index, leagueId) {
+  return [...index.fixtures.values()].filter(f => f.leagueId === leagueId && index.stages.get(f.stageId)?.kind === "league");
+}
+
+/** 率（分母0は0とみなす） */
+function rate(n, d) {
+  return { n, d: d || 1, rate: true };
+}
+
+/** チームごとの成績。teamIds の中のチームどうしの対戦だけを数える */
+export function teamStats(index, state, teamIds, fixtures) {
+  const inSet = new Set(teamIds);
+  const raw = new Map(teamIds.map(id => [id, { played: 0, wins: 0, losses: 0, draws: 0, matches: [0, 0], games: [0, 0], points: [0, 0] }]));
+  for (const f of fixtures) {
+    const r = fixtureResult(index, state, f.id);
+    if (!r || r.teams.length !== 2 || !r.teams.every(t => inSet.has(t))) continue;
+    r.teams.forEach((t, i) => {
+      const s = raw.get(t);
+      const o = 1 - i;
+      s.played += 1;
+      if (r.winner === i) s.wins += 1;
+      else if (r.winner === o) s.losses += 1;
+      else s.draws += 1;
+      s.matches[0] += r.matchWins[i];
+      s.matches[1] += r.matchWins[o];
+      s.games[0] += r.games[i];
+      s.games[1] += r.games[o];
+      s.points[0] += r.points[i];
+      s.points[1] += r.points[o];
+    });
+  }
+  const out = new Map();
+  for (const [id, s] of raw) {
+    out.set(id, {
+      ...s,
+      value: {
+        teamWins: s.wins,
+        teamDiff: s.wins - s.losses,
+        teamRate: rate(s.wins, s.played),
+        matchesWon: s.matches[0],
+        matchDiff: s.matches[0] - s.matches[1],
+        matchRate: rate(s.matches[0], s.matches[0] + s.matches[1]),
+        gamesWon: s.games[0],
+        gameDiff: s.games[0] - s.games[1],
+        gameRate: rate(s.games[0], s.games[0] + s.games[1]),
+        pointDiff: s.points[0] - s.points[1],
+        pointRate: rate(s.points[0], s.points[0] + s.points[1]),
+      },
+    });
+  }
+  return out;
+}
+
+/** 基準1つで比べる（a が上なら負）。率は分数のまま掛け合わせて比べる（小数の誤差で同率を見落とさないように） */
+function compareValue(a, b) {
+  if (a && a.rate) return b.n * a.d - a.n * b.d;
+  return b - a;
+}
+
+function compareStats(a, b, criteria) {
+  for (const c of criteria) {
+    const d = compareValue(a.value[c], b.value[c]);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/**
+ * 同率のチームの並べ方（docs/07・docs/11）：2チームは直接対戦、3チーム以上は同率のチームどうしで数え直す。
+ * 返り値は順位の順の組の配列。1チームの組は順位が決まったもの、2チーム以上の組は決まらなかったもの（本部が決める）。
+ */
+function rankGroups(index, state, teamIds, fixtures, criteria, order) {
+  const stats = teamStats(index, state, teamIds, fixtures);
+  const sorted = teamIds.slice().sort((a, b) => compareStats(stats.get(a), stats.get(b), criteria) || order.indexOf(a) - order.indexOf(b));
+  const groups = [];
+  for (const t of sorted) {
+    const last = groups[groups.length - 1];
+    if (last && !compareStats(stats.get(last[0]), stats.get(t), criteria)) last.push(t);
+    else groups.push([t]);
+  }
+  const out = [];
+  for (const g of groups) {
+    if (g.length === 1) out.push(g);
+    else if (g.length === 2) out.push(...headToHead(index, state, g, fixtures, order));
+    else if (g.length < teamIds.length) out.push(...rankGroups(index, state, g, fixtures, criteria, order));
+    else out.push(g);
+  }
+  return out;
+}
+
+/** 2チームの直接対戦の勝ち数で並べる。同じなら決まらない */
+function headToHead(index, state, pair, fixtures, order) {
+  const stats = teamStats(index, state, pair, fixtures);
+  const [a, b] = pair;
+  const d = stats.get(b).wins - stats.get(a).wins;
+  if (d < 0) return [[a], [b]];
+  if (d > 0) return [[b], [a]];
+  return [pair.slice().sort((x, y) => order.indexOf(x) - order.indexOf(y))];
+}
+
+function teamSetKey(teamIds) {
+  return teamIds.slice().sort().join("|");
+}
+
+/**
+ * リーグの順位表。
+ * { teams（配置の順）, rows: Map(teamId → { stats, rank, tie, manual }), unresolved: [[teamId…]…], played, total, complete }
+ * rank は競技順位方式（同順位があれば次は飛ぶ：1,2,2,4）。tie は本部の判断が要る同率、manual は本部が決めた順位
+ */
+export function leagueStandings(index, state, leagueId) {
+  const teams = leagueTeams(index, leagueId);
+  const fixtures = leagueFixtures(index, leagueId);
+  const criteria = resultSettingsOf(index, state).criteria;
+  const stats = teamStats(index, state, teams, fixtures);
+  const decisions = (state.rankDecisions && state.rankDecisions[leagueId]) || {};
+  const groups = [];
+  const unresolved = [];
+  for (const g of rankGroups(index, state, teams, fixtures, criteria, teams)) {
+    if (g.length === 1) {
+      groups.push({ teams: g });
+      continue;
+    }
+    const d = decisions[teamSetKey(g)];
+    if (!d) {
+      unresolved.push(g);
+      groups.push({ teams: g, tie: true });
+      continue;
+    }
+    // 本部が決めた順位（同順位も可）で分ける
+    const byRank = new Map();
+    for (const t of g) {
+      const r = d.ranks[t];
+      if (!byRank.has(r)) byRank.set(r, []);
+      byRank.get(r).push(t);
+    }
+    [...byRank.keys()].sort((x, y) => x - y).forEach(r => groups.push({ teams: byRank.get(r), manual: true }));
+  }
+  const rows = new Map();
+  let place = 1;
+  for (const g of groups) {
+    for (const t of g.teams) rows.set(t, { stats: stats.get(t), rank: place, tie: Boolean(g.tie), manual: Boolean(g.manual) });
+    place += g.teams.length;
+  }
+  const decided = fixtures.filter(f => fixtureState(state, f.id).result).length;
+  return { teams, fixtures, rows, unresolved, played: decided, total: fixtures.length, complete: fixtures.length > 0 && decided === fixtures.length };
+}
+
+/**
+ * 同率で決まらないチームの順位を本部が決める（ジャンケンなど。docs/07）。
+ * op: { leagueId, teams: [teamId…], ranks: { teamId: 1〜 } | null（取り消し） }。同順位も可（競技順位方式：1,1,3）
+ */
+export function applyRankSet(index, state, op, now) {
+  const leagueId = String(op.leagueId || "");
+  const league = index.leagues.get(leagueId);
+  if (!league) return { ok: false, errors: ["リーグが見つかりません。"], warnings: [] };
+  const inLeague = new Set(leagueTeams(index, leagueId));
+  const teams = Array.isArray(op.teams) ? op.teams.map(String) : [];
+  if (teams.length < 2 || new Set(teams).size !== teams.length || teams.some(t => !inLeague.has(t))) {
+    return { ok: false, errors: ["順位を決めるチームが正しくありません。"], warnings: [] };
+  }
+  const key = teamSetKey(teams);
+  const next = clone(state);
+  if (!next.rankDecisions) next.rankDecisions = {};
+  const byLeague = { ...(next.rankDecisions[leagueId] || {}) };
+  const before = byLeague[key] || null;
+  if (op.ranks === null) {
+    if (!before) return { ok: false, errors: ["取り消す順位がありません。"], warnings: [] };
+    delete byLeague[key];
+  } else {
+    const ranks = {};
+    for (const t of teams) {
+      const r = op.ranks && op.ranks[t];
+      if (!Number.isInteger(r) || r < 1 || r > teams.length) return { ok: false, errors: ["順位は1から順に選んでください。"], warnings: [] };
+      ranks[t] = r;
+    }
+    // 競技順位方式：順位 r のチームより上のチームはちょうど r−1 チーム
+    for (const t of teams) {
+      const above = teams.filter(x => ranks[x] < ranks[t]).length;
+      if (above !== ranks[t] - 1) return { ok: false, errors: ["順位の付け方が正しくありません（同順位のあとは人数分飛ばします。例：1・1・3）。"], warnings: [] };
+    }
+    byLeague[key] = { teams: teams.slice(), ranks, at: now };
+  }
+  if (Object.keys(byLeague).length) next.rankDecisions[leagueId] = byLeague;
+  else delete next.rankDecisions[leagueId];
+  return { ok: true, state: commit(next, "rankSet", [], { leagueId, teams, ranks: op.ranks === null ? null : byLeague[key].ranks, before }, now), warnings: [] };
+}
+
 export const PUBLIC_OP_TYPES = ["orderSubmit"];
 
 /** 操作の種類（端末からGASへ送る操作。docs/13） */
@@ -1182,6 +1605,10 @@ export const OP_TYPES = [
   "teamSet",
   "printMark",
   "printClear",
+  "resultSet",
+  "resultClear",
+  "resultSettings",
+  "rankSet",
 ];
 
 /**
@@ -1221,6 +1648,14 @@ export function applyOp(index, state, op, now, options = {}) {
       return applyPrintMark(index, state, ids, String(op.how || ""), now);
     case "printClear":
       return applyPrintClear(index, state, ids, now);
+    case "resultSet":
+      return applyResultSet(index, state, op, now, options);
+    case "resultClear":
+      return applyResultClear(index, state, op, now);
+    case "resultSettings":
+      return applyResultSettings(index, state, op, now);
+    case "rankSet":
+      return applyRankSet(index, state, op, now);
     default:
       return { ok: false, errors: ["不明な操作です。"], warnings: [] };
   }

@@ -155,7 +155,7 @@ export function createPrintUi(ctx) {
       const pick = el("button", "print-pick");
       pick.type = "button";
       pick.title = "タイムテーブルで選ぶ";
-      const when = p ? `${ctx.formatMinute(p.startMinute)} コート${index.courts.get(p.courtId)?.name ?? ""}` : "未配置";
+      const when = p ? `${ctx.formatMinute(p.startMinute)} ${index.courts.get(p.courtId)?.name ?? ""}コート` : "未配置";
       pick.appendChild(el("span", "order-when", when));
       pick.appendChild(el("span", "order-name", fixtureLabel(f)));
       pick.addEventListener("click", () => ctx.select(f.id));

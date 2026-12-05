@@ -94,7 +94,7 @@ export function createOrderUi(ctx) {
     const fs = fixtureState(state, f.id);
     const p = effectivePlacement(f, fs);
     $("od-title").textContent = `オーダー：${fixtureLabel(f)}`;
-    const when = p ? `コート${index.courts.get(p.courtId)?.name ?? p.courtId} ${ctx.formatMinute(p.startMinute)}〜` : "未配置";
+    const when = p ? `${index.courts.get(p.courtId)?.name ?? p.courtId}コート ${ctx.formatMinute(p.startMinute)}〜` : "未配置";
     $("od-sub").textContent = `${when}　${fs.progress === PROGRESS.notStarted ? "" : "（開始済み。本部は修正できます）"}`;
     const matches = orderMatchesFor(index, state, f.id);
     $("od-rules").textContent = matches.map(matchLabel).join("・");
@@ -296,7 +296,7 @@ export function createOrderUi(ctx) {
       const btn = el("button", "order-row");
       btn.type = "button";
       btn.dataset.id = f.id;
-      const when = p ? `${ctx.formatMinute(p.startMinute)} コート${index.courts.get(p.courtId)?.name ?? ""}` : "未配置";
+      const when = p ? `${ctx.formatMinute(p.startMinute)} ${index.courts.get(p.courtId)?.name ?? ""}コート` : "未配置";
       btn.appendChild(el("span", "order-when", when));
       btn.appendChild(el("span", "order-name", fixtureLabel(f)));
       const status = teams.map(t => {

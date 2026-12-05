@@ -34,7 +34,7 @@
     </div>
   </header>
 
-  <!-- 左のメニュー（docs/11）。アドレスの # で覚える（hq/#players）。結果は手順5で足す -->
+  <!-- 左のメニュー（docs/11）。アドレスの # で覚える（hq/#results、hq/#players） -->
   <dialog id="nav-drawer" class="drawer" aria-label="本部の画面">
     <nav class="drawer-nav" id="drawer-nav" tabindex="-1">
       <div class="drawer-head">
@@ -45,6 +45,9 @@
       </div>
       <a href="#timetable" data-view="timetable">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4z"/><path d="M4 10h16"/><path d="M10 10v10"/></svg>タイムテーブル
+      </a>
+      <a href="#results" data-view="results">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3"/><path d="M7 5H4v2a3 3 0 0 0 3 3"/></svg>結果
       </a>
       <a href="#players" data-view="players">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 3.5a4 4 0 0 1 0 7"/><path d="M19 14a7 7 0 0 1 3 6"/></svg>選手
@@ -109,6 +112,33 @@
       </details>
     </section>
 
+    <!-- 結果（docs/07）：結果未入力の一覧、リーグの順位表、リーグ戦以外の対戦 -->
+    <section id="results-view" hidden>
+      <section class="panel">
+        <div class="rs-head">
+          <h2>結果未入力 <span id="rs-missing-count" class="order-count"></span></h2>
+          <button type="button" id="rs-open" class="btn-outline btn-small">結果の設定</button>
+        </div>
+        <p id="rs-missing-empty" class="hint">終了して結果がまだの対戦はありません。</p>
+        <ul id="rs-missing" class="order-list"></ul>
+      </section>
+      <section class="panel" id="rs-standings-box">
+        <div id="rs-leagues" class="rs-leagues" role="group" aria-label="リーグ"></div>
+        <div class="rs-head">
+          <h2 id="rs-league-name"></h2>
+          <span id="rs-league-state" class="rs-league-state"></span>
+        </div>
+        <div class="rs-table-wrap"><table id="rs-table" class="rs-table"></table></div>
+        <div id="rs-ties"></div>
+        <p id="rs-criteria" class="hint"></p>
+        <p class="hint">○・●は行のチームから見た勝ち負け、数字は取ったマッチ数です。欄を押すと結果を入れられます。</p>
+      </section>
+      <section class="panel" id="rs-others-box">
+        <h2>リーグ戦以外の対戦</h2>
+        <ul id="rs-others" class="order-list"></ul>
+      </section>
+    </section>
+
     <section id="players-view" hidden>
       <div class="pl-tools">
         <label class="pl-filter">部 <select id="pl-division"></select></label>
@@ -142,6 +172,7 @@
     <button type="button" class="btn-text" id="act-undo" title="選んだ対戦の状態を1段階戻します（進行中→開始前、終了→進行中）">取消</button>
     <span class="bar-sep" aria-hidden="true"></span>
     <button type="button" class="btn-outline" id="act-order" title="選んだ対戦のオーダーの確認・代理入力・紙受領">オーダー</button>
+    <button type="button" class="btn-outline" id="act-result" title="選んだ対戦の結果を入れる・直す">結果</button>
     <!-- 予定やチームを動かす操作はメニューにまとめる（docs/11） -->
     <span class="menu-wrap">
       <button type="button" class="btn-outline" id="act-edit" aria-haspopup="menu" aria-expanded="false" aria-controls="edit-menu">対戦の編集</button>
@@ -297,6 +328,67 @@
       <label id="os-deadline-min-box">予定開始の <span class="os-inline"><input type="number" id="os-deadline-min" min="0" max="600" inputmode="numeric"> 分前まで</span></label>
       <label id="os-deadline-time-box">時刻 <input type="time" id="os-deadline-time"></label>
       <ul id="os-errors" class="msg-list error"></ul>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary">保存する</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 結果の入力（紙の表紙に近い並び。docs/07） -->
+  <dialog id="result-dialog" class="result-dialog">
+    <form method="dialog" id="result-form" novalidate>
+      <h2 id="rd-title">結果</h2>
+      <p id="rd-sub" class="hint"></p>
+      <div class="rd-teams">
+        <span id="rd-team-0" class="rd-team"></span>
+        <span id="rd-total" class="rd-total"></span>
+        <span id="rd-team-1" class="rd-team"></span>
+      </div>
+      <p class="hint">ルール：<span id="rd-rules"></span>。点数は左のチーム－右のチームの順に入れます。</p>
+      <div id="rd-matches" class="rd-matches"></div>
+      <ul id="rd-errors" class="msg-list error"></ul>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary">保存する</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+        <button type="button" id="rd-clear" class="btn-text danger-text pd-side">結果を取り消す</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 同率で決まらない順位を本部が決める（docs/07） -->
+  <dialog id="rank-dialog">
+    <form method="dialog" id="rank-form">
+      <h2>順位を決める</h2>
+      <p id="rank-sub" class="hint"></p>
+      <p id="rank-note"></p>
+      <div id="rank-rows" class="rank-rows"></div>
+      <p class="hint">同じ順位も選べます（例：1位・1位・3位）。</p>
+      <ul id="rank-errors" class="msg-list error"></ul>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary">決める</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 結果の設定（大会ごと。docs/11） -->
+  <dialog id="rs-dialog">
+    <form method="dialog" id="rs-form">
+      <h2>結果の設定</h2>
+      <h3 class="os-h">1マッチのルール</h3>
+      <label>ゲーム数 <select id="rs-games">
+        <option value="1">1ゲーム</option>
+        <option value="3">3ゲーム（2ゲーム先取）</option>
+        <option value="5">5ゲーム（3ゲーム先取）</option>
+      </select></label>
+      <label>1ゲームの点数 <span class="os-inline"><input type="number" id="rs-points" min="1" max="99" inputmode="numeric"> 点</span></label>
+      <label>打ち切りの点数 <span class="os-inline"><input type="number" id="rs-cap" min="1" max="99" inputmode="numeric"> 点</span></label>
+      <p class="hint">打ち切りの点数を1ゲームの点数と同じにすると、デュースなしになります。</p>
+      <h3 class="os-h">順位の基準（上から順に比べる）</h3>
+      <div id="rs-criteria-list" class="rs-criteria-list"></div>
+      <p class="hint">すべての基準で同じときは、2チームなら直接対戦、3チーム以上なら同率どうしで数え直し、それでも決まらなければ本部が決めます。</p>
+      <ul id="rs-errors" class="msg-list error"></ul>
       <div class="row">
         <button type="submit" value="ok" class="btn-primary">保存する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
