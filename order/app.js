@@ -557,9 +557,9 @@ function opponentLabel(f) {
   return participantLabel(index, parts.find(part => !(part.type === "team" && part.teamId === teamId)));
 }
 
-/** 「16:35〜　コート1」 */
+/** 「16:35〜　1コート」 */
 function whenText(p) {
-  return `${minuteText(p.startMinute)}〜　コート${index.courts.get(p.courtId)?.name ?? p.courtId}`;
+  return `${minuteText(p.startMinute)}〜　${index.courts.get(p.courtId)?.name ?? p.courtId}コート`;
 }
 
 /** 控え・確認の一覧（試合名と選手名の2列）。選手名は途中で折り返さず、長いときは「・」の後で次の行に送る */
