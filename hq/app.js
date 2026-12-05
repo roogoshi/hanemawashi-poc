@@ -85,6 +85,9 @@ async function boot() {
   bindStatus();
   bindEvents();
   tickClock();
+  window.addEventListener("resize", fitGrid);
+  window.visualViewport?.addEventListener("resize", fitGrid);
+  if (window.ResizeObserver) new ResizeObserver(fitGrid).observe($("actionbar"));
   setInterval(tickClock, 15000);
   try {
     const current = await store.loadCurrent();
@@ -148,6 +151,23 @@ function render() {
   renderLog();
   updateActions();
   tickClock();
+  fitGrid();
+}
+
+/**
+ * 表の枠の下端を、画面下の操作バーの上にそろえる。
+ * 枠が操作バーの裏に入ると、横スクロールバーが隠れて横に動かせなくなるため（幅が狭いと操作バーが2段になる）。
+ */
+function fitGrid() {
+  const wrap = $("grid-wrap");
+  const bar = $("actionbar");
+  if (!wrap || !bar || $("board").hidden) return;
+  const viewport = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  // 操作バーは画面に固定。枠の上端はページの先頭からの位置で見る（ページを下へ動かしても同じ高さにする）
+  const barTop = Math.min(bar.getBoundingClientRect().top, viewport);
+  const wrapTopInPage = wrap.getBoundingClientRect().top + window.scrollY;
+  const height = Math.round(barTop - wrapTopInPage - 12);
+  wrap.style.maxHeight = `${Math.max(240, height)}px`;
 }
 
 function computeGridRange() {
