@@ -68,6 +68,15 @@ let multiMode = false;
 // 保存中（共有のときは GAS の応答待ち）。この間は操作ボタンを押せない
 let busy = false;
 let grid = { start: 540, end: 1080, rows: 27 };
+// 表の行は20分ごとに線を引くが、位置は5分単位で計算する（1試合15分などの大会でも正しい位置と高さにする）
+const GRID_STEP = 5;
+const STEPS_PER_SLOT = SLOT_MINUTES / GRID_STEP;
+/** 開始・終了（分）から表の行の指定（見出し行の次が1マス目）を作る */
+function gridRowFor(startMinute, endMinute) {
+  const from = 2 + Math.round((startMinute - grid.start) / GRID_STEP);
+  const span = Math.max(1, Math.round((endMinute - startMinute) / GRID_STEP));
+  return `${from} / span ${span}`;
+}
 
 // ---------------------------------------------------------------------------
 // 起動
@@ -213,7 +222,7 @@ function renderGrid() {
   const g = $("grid");
   const courts = index.courtOrder;
   g.style.gridTemplateColumns = `64px repeat(${courts.length}, minmax(140px, 1fr))`;
-  g.style.gridTemplateRows = `34px repeat(${grid.rows}, var(--row-h))`;
+  g.style.gridTemplateRows = `34px repeat(${grid.rows * STEPS_PER_SLOT}, calc(var(--row-h) / ${STEPS_PER_SLOT}))`;
   const frag = document.createDocumentFragment();
 
   const corner = el("div", "corner");
@@ -229,11 +238,13 @@ function renderGrid() {
     const minute = grid.start + r * SLOT_MINUTES;
     const isHour = minute % 60 === 0;
     const time = el("div", "cell-time" + (isHour ? " hour" : ""), formatMinute(minute));
-    place(time, 1, r + 2);
+    time.style.gridColumn = "1";
+    time.style.gridRow = gridRowFor(minute, minute + SLOT_MINUTES);
     frag.appendChild(time);
     courts.forEach((_, ci) => {
       const bg = el("div", "cell-bg" + (isHour ? " hour" : ""));
-      place(bg, ci + 2, r + 2);
+      bg.style.gridColumn = String(ci + 2);
+      bg.style.gridRow = gridRowFor(minute, minute + SLOT_MINUTES);
       frag.appendChild(bg);
     });
   }
@@ -251,7 +262,7 @@ function renderGrid() {
     if (ci < 0) continue;
     const block = renderFixture(f, fs, p);
     block.style.gridColumn = String(ci + 2);
-    block.style.gridRow = `${2 + (p.startMinute - grid.start) / SLOT_MINUTES} / span ${Math.max(1, (p.endMinute - p.startMinute) / SLOT_MINUTES)}`;
+    block.style.gridRow = gridRowFor(p.startMinute, p.endMinute);
     frag.appendChild(block);
   }
   g.replaceChildren(frag);
@@ -381,11 +392,11 @@ function tickClock() {
     return;
   }
   const offset = minute - grid.start;
-  const row = Math.floor(offset / SLOT_MINUTES);
+  const row = Math.floor(offset / GRID_STEP);
   line.hidden = false;
   line.style.gridColumn = "2 / -1";
   line.style.gridRow = String(row + 2);
-  line.style.marginTop = `calc(var(--row-h) * ${(offset % SLOT_MINUTES) / SLOT_MINUTES})`;
+  line.style.marginTop = `calc(var(--row-h) / ${STEPS_PER_SLOT} * ${(offset % GRID_STEP) / GRID_STEP})`;
 }
 
 // ---------------------------------------------------------------------------
