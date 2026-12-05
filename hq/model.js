@@ -63,6 +63,15 @@ export function divisionColor(index, divisionId) {
   return DIVISION_COLORS[(i < 0 ? 0 : i) % DIVISION_COLORS.length];
 }
 
+/** チームの部とリーグ（「1部 Aリーグ」）。リーグはJSONの配置枠から引く */
+export function teamTag(index, team) {
+  if (!team) return "";
+  const division = index.divisions.get(team.divisionId)?.name || "";
+  const slot = list(index.data.placementSlots).find(s => s.teamId === team.id);
+  const league = slot ? index.leagues.get(slot.leagueId)?.name || "" : "";
+  return [division, league].filter(Boolean).join(" ");
+}
+
 export function initialState(data) {
   return {
     tournamentId: data.tournament.id,
@@ -71,6 +80,7 @@ export function initialState(data) {
     fixtures: {},
     orders: {},
     orderSettings: null,
+    players: {},
     log: [],
   };
 }
@@ -79,10 +89,11 @@ export function fixtureState(state, fixtureId) {
   return state.fixtures[fixtureId] || { progress: PROGRESS.notStarted };
 }
 
-/** 運営実績（開始・終了・配置変更）が1件でもあるか。再取り込みの可否判定に使う。 */
+/** 運営実績（開始・終了・配置変更・チームの差し替え・オーダー・選手の変更）が1件でもあるか。再取り込みの可否判定に使う。 */
 export function hasOperations(state) {
   if (Object.values(state.orders || {}).some(byTeam => Object.keys(byTeam || {}).length)) return true;
-  return Object.values(state.fixtures).some(fs => fs.progress !== PROGRESS.notStarted || fs.override);
+  if (Object.keys(state.players || {}).length) return true;
+  return Object.values(state.fixtures).some(fs => fs.progress !== PROGRESS.notStarted || fs.override || fs.teams);
 }
 
 export function fixtureLabel(fixture) {
@@ -142,8 +153,21 @@ export function participantLabel(index, participant) {
   }
 }
 
-export function fixedTeamIds(fixture) {
-  return list(fixture.participants).filter(p => p.type === "team" && p.teamId).map(p => p.teamId);
+/** 本部の差し替え（fs.teams：枠の番号 → チームID）を反映した出場枠 */
+export function participantsOf(fixture, fs) {
+  const parts = list(fixture && fixture.participants);
+  const teams = fs && fs.teams;
+  if (!teams) return parts;
+  return parts.map((p, i) => (teams[i] ? { type: "team", teamId: teams[i] } : p));
+}
+
+/** 確定しているチームのID。fs を渡すと本部の差し替えを反映する */
+export function fixedTeamIds(fixture, fs) {
+  return participantsOf(fixture, fs).filter(p => p.type === "team" && p.teamId).map(p => p.teamId);
+}
+
+function teamsOf(state, fixture) {
+  return fixedTeamIds(fixture, fixtureState(state, fixture.id));
 }
 
 function overlaps(a, b) {
@@ -181,7 +205,7 @@ export function applyStart(index, state, ids, now, options = {}) {
     if (!f) continue;
     const p = effectivePlacement(f, fs);
     if (p) busyCourts.set(p.courtId, f);
-    for (const t of fixedTeamIds(f)) busyTeams.set(t, f);
+    for (const t of fixedTeamIds(f, fs)) busyTeams.set(t, f);
   }
   const plannedCourts = new Map();
   const plannedTeams = new Map();
@@ -204,7 +228,7 @@ export function applyStart(index, state, ids, now, options = {}) {
       errors.push(`コート${courtName}で「${fixtureLabel(plannedCourts.get(p.courtId))}」と「${label}」を同時に開始しようとしています。`);
     }
     plannedCourts.set(p.courtId, f);
-    for (const t of fixedTeamIds(f)) {
+    for (const t of fixedTeamIds(f, fs)) {
       const teamName = index.teams.get(t)?.name ?? t;
       const other = busyTeams.get(t) || plannedTeams.get(t);
       if (other) warnings.push(`「${teamName}」は「${fixtureLabel(other)}」にも出場しています（「${label}」）。`);
@@ -217,7 +241,7 @@ export function applyStart(index, state, ids, now, options = {}) {
     }
     // オーダー未提出は警告（docs/04。開始は妨げない）。オーダーの設定を保存した大会だけ（使っていない大会で毎回出さない）
     if (state.orderSettings) {
-      for (const t of fixedTeamIds(f)) {
+      for (const t of fixedTeamIds(f, fs)) {
         const byTeam = state.orders && state.orders[f.id];
         if (!(byTeam && byTeam[t])) warnings.push(`「${label}」の${index.teams.get(t)?.name ?? t}のオーダーが未提出です。`);
       }
@@ -301,7 +325,7 @@ export function applyMove(index, state, id, target, now, options = {}) {
   const moved = effectivePlacement(f, { override: { courtId: target.courtId, startMinute: target.startMinute } });
   const errors = [];
   const warnings = [];
-  const teams = new Set(fixedTeamIds(f));
+  const teams = new Set(fixedTeamIds(f, fs));
   for (const other of index.fixtures.values()) {
     if (other.id === id) continue;
     const ofs = fixtureState(state, other.id);
@@ -311,7 +335,7 @@ export function applyMove(index, state, id, target, now, options = {}) {
     if (op.courtId === moved.courtId) {
       errors.push(`移動先のコート${index.courts.get(op.courtId)?.name ?? op.courtId}は「${fixtureLabel(other)}」と時間が重なります。`);
     }
-    for (const t of fixedTeamIds(other)) {
+    for (const t of fixedTeamIds(other, ofs)) {
       if (teams.has(t)) warnings.push(`「${index.teams.get(t)?.name ?? t}」が「${fixtureLabel(other)}」と時間重複します。`);
     }
   }
@@ -364,8 +388,8 @@ function checkPlacements(index, state, moves, verb) {
     if (p.courtId === op.courtId) {
       errors.push(`${verb}「${fixtureLabel(f)}」がコート${courtName(p.courtId)}で「${fixtureLabel(other)}」と時間が重なります。`);
     }
-    const teams = new Set(fixedTeamIds(f));
-    for (const t of fixedTeamIds(other)) {
+    const teams = new Set(teamsOf(state, f));
+    for (const t of teamsOf(state, other)) {
       if (teams.has(t)) warnings.push(`「${teamName(t)}」が「${fixtureLabel(f)}」と「${fixtureLabel(other)}」で時間重複します。`);
     }
   };
@@ -620,10 +644,25 @@ export function checkOrderSettings(settings) {
   return errors;
 }
 
-/** 選手の一覧（チームID → 選手）。後の段階で本部の選手変更を重ねる。 */
+/** 全選手（大会データに本部の追加・変更を重ねたもの。削除した選手も含む） */
+export function allPlayers(index, state) {
+  const changes = (state && state.players) || {};
+  const out = list(index.data.players).map(p => changes[p.id] || p);
+  const known = new Set(out.map(p => p.id));
+  for (const p of Object.values(changes)) if (!known.has(p.id)) out.push(p);
+  return out;
+}
+
+/** 選手1人（削除した選手も含む。オーダーの名前の表示に使う） */
+export function playerOf(index, state, playerId) {
+  const changed = state && state.players && state.players[playerId];
+  return changed || list(index.data.players).find(p => p.id === playerId) || null;
+}
+
+/** チームの登録選手（削除した選手は除く）。登録順 */
 export function teamPlayers(index, state, teamId) {
-  return list(index.data.players)
-    .filter(p => p.teamId === teamId)
+  return allPlayers(index, state)
+    .filter(p => p.teamId === teamId && !p.removed)
     .sort((a, b) => (a.registrationOrder || 0) - (b.registrationOrder || 0));
 }
 
@@ -640,8 +679,11 @@ function canPlayFemale(p, settings) {
   return age !== null && age !== undefined && Number.isInteger(p.age) && p.age >= age;
 }
 
-/** 参加者の画面に渡す大会データ。選手の年齢と運営向けの項目を外し、女性の枠に入れるか（asFemale）だけを残す。 */
-export function publicData(data, settings) {
+/**
+ * 参加者の画面に渡す大会データ。選手の年齢と運営向けの項目を外し、女性の枠に入れるか（asFemale）だけを残す。
+ * state を渡すと本部の選手の追加・変更を重ねる（削除した選手は removed を付けて残す。提出済みオーダーの名前の表示用）。
+ */
+export function publicData(data, settings, state) {
   const keep = [
     "schemaVersion",
     "divisions",
@@ -658,9 +700,10 @@ export function publicData(data, settings) {
   for (const k of keep) if (data[k] !== undefined) out[k] = data[k];
   const t = data.tournament || {};
   out.tournament = { id: t.id, name: t.name, eventDate: t.eventDate, startMinute: t.startMinute };
-  out.players = list(data.players).map(p => {
+  out.players = allPlayers(buildIndex(data), state).map(p => {
     const q = { id: p.id, teamId: p.teamId, name: p.name, registrationOrder: p.registrationOrder };
     if (p.gender) q.gender = p.gender;
+    if (p.removed) q.removed = true;
     if (canPlayFemale(p, settings) && p.gender === "male") q.asFemale = true;
     return q;
   });
@@ -744,7 +787,7 @@ function orderTarget(index, state, fixtureId, teamId) {
   const f = index.fixtures.get(fixtureId);
   if (!f) return { error: "対戦が見つかりません。" };
   const team = index.teams.get(teamId);
-  if (!team || fixedTeamIds(f).indexOf(teamId) < 0) return { error: `「${fixtureLabel(f)}」に出場するチームではありません。` };
+  if (!team || teamsOf(state, f).indexOf(teamId) < 0) return { error: `「${fixtureLabel(f)}」に出場するチームではありません。` };
   return { fixture: f, team };
 }
 
@@ -837,6 +880,159 @@ export function applyOrderSettings(index, state, op, now) {
   return { ok: true, state: commit(next, "orderSettings", [], null, now), warnings: [] };
 }
 
+// ---------------------------------------------------------------------------
+// 選手の追加・変更（docs/05：IDと履歴を保持、提出済みオーダーに影響する場合は警告）
+// ---------------------------------------------------------------------------
+
+export const GENDER_LABEL = {
+  male: "男性",
+  female: "女性",
+};
+
+/** 終了していない対戦のオーダーのうち、その選手が入っているもの（[{ fixture, teamId }]） */
+export function ordersWithPlayer(index, state, playerId) {
+  const found = [];
+  for (const [fixtureId, byTeam] of Object.entries(state.orders || {})) {
+    if (fixtureState(state, fixtureId).progress === PROGRESS.finished) continue;
+    for (const [teamId, order] of Object.entries(byTeam || {})) {
+      if (order && Array.isArray(order.pairs) && order.pairs.some(pair => pair.indexOf(playerId) >= 0)) {
+        found.push({ fixture: index.fixtures.get(fixtureId), teamId });
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * 選手の追加・変更・削除（本部のみ。削除は removed の印で、データは消さない）。op.player：{ id?（なければ追加）, teamId, name, gender, age, removed }
+ * - チームの移動はしない（別のチームに出るときは、そのチームに追加する）。
+ * - 終了していない対戦のオーダーに入っている選手の性別・年齢を変える、削除する場合は警告（force で保存）。
+ * - 前の内容は履歴（log の detail.before）に残す。
+ */
+export function applyPlayerSet(index, state, op, now, options = {}) {
+  const src = op && op.player;
+  if (!src || typeof src !== "object") return { ok: false, errors: ["選手の内容がありません。"], warnings: [] };
+  const errors = [];
+  const name = typeof src.name === "string" ? src.name.trim() : "";
+  if (!name) errors.push("名前を入れてください。");
+  else if (name.length > 40) errors.push("名前は40文字までにしてください。");
+  const gender = src.gender === "male" || src.gender === "female" ? src.gender : null;
+  if (src.gender && !gender) errors.push("性別が正しくありません。");
+  const age = src.age === null || src.age === undefined || src.age === "" ? null : Number(src.age);
+  if (age !== null && !(Number.isInteger(age) && age > 0 && age < 130)) errors.push("年齢が正しくありません。");
+  const before = src.id ? playerOf(index, state, String(src.id)) : null;
+  if (src.id && !before) errors.push("選手が見つかりません。");
+  const teamId = before ? before.teamId : String(src.teamId || "");
+  const team = index.teams.get(teamId);
+  if (!team) errors.push("チームが見つかりません。");
+  else if (before && src.teamId && String(src.teamId) !== before.teamId) errors.push("選手のチームは変えられません。別のチームに出る場合は、そのチームに追加してください。");
+  if (errors.length) return { ok: false, errors, warnings: [] };
+
+  let id = before && before.id;
+  if (!id) {
+    const used = new Set(allPlayers(index, state).map(p => p.id));
+    id = `hq-player-${state.version + 1}`;
+    for (let n = 2; used.has(id); n++) id = `hq-player-${state.version + 1}-${n}`;
+  }
+  const after = {
+    id,
+    teamId,
+    name,
+    registrationOrder: before ? before.registrationOrder : Math.max(0, ...teamPlayers(index, state, teamId).map(p => p.registrationOrder || 0)) + 1,
+  };
+  if (gender) after.gender = gender;
+  if (age !== null) after.age = age;
+  if (src.removed) after.removed = true;
+  if (!before || before.added) after.added = true;
+
+  const warnings = [];
+  if (before) {
+    const affects = before.gender !== after.gender || (before.age ?? null) !== (after.age ?? null) || (after.removed && !before.removed);
+    const used = affects ? ordersWithPlayer(index, state, id) : [];
+    if (used.length) {
+      const where = used.map(u => `「${fixtureLabel(u.fixture)}」`).join("・");
+      warnings.push(after.removed && !before.removed
+        ? `${before.name}は提出済みのオーダー（${where}）に入っています。削除しても、そのオーダーは変わりません。必要ならオーダーを直してください。`
+        : `${before.name}は提出済みのオーダー（${where}）に入っています。性別・年齢を変えると、そのオーダーが大会の決まりに合わなくなることがあります。`);
+    }
+  }
+  if (warnings.length && !options.force) return { ok: false, needsConfirm: true, errors: [], warnings };
+  const next = clone(state);
+  if (!next.players) next.players = {};
+  next.players[id] = after;
+  const detail = { teamId, playerId: id, before: before || null, after };
+  if (warnings.length) detail.warnings = warnings;
+  return { ok: true, state: commit(next, "playerSet", [], detail, now), warnings, playerId: id };
+}
+
+// ---------------------------------------------------------------------------
+// チームの差し替え（docs/05・07：旧オーダーを無効にして履歴を残す）
+// ---------------------------------------------------------------------------
+
+/**
+ * 対戦の出場枠のチームを差し替える（1件、開始前のみ）。op：{ fixtureId, side（枠の番号）, teamId, reason }
+ * - 「本部決定」「Aリーグ2位」などの未確定の枠にチームを入れるのにも使う。
+ * - 前のチームのオーダーは無効にして、対戦の履歴（fs.teamHistory）に残す。
+ * - 差し替えはいつも確認のうえで行う（警告の1行目は差し替えの内容。オーダーが無効になる、時間が重なる場合はその旨も出す）。
+ */
+export function applyTeamSet(index, state, op, now, options = {}) {
+  const f = index.fixtures.get(String(op && op.fixtureId));
+  if (!f) return { ok: false, errors: ["対戦が見つかりません。"], warnings: [] };
+  const label = fixtureLabel(f);
+  const fs = fixtureState(state, f.id);
+  if (fs.progress !== PROGRESS.notStarted) {
+    return { ok: false, errors: [`「${label}」は${PROGRESS_LABEL[fs.progress]}のためチームを差し替えられません。`], warnings: [] };
+  }
+  const parts = participantsOf(f, fs);
+  const side = Number(op.side);
+  if (!Number.isInteger(side) || side < 0 || side >= parts.length) return { ok: false, errors: ["差し替える枠が正しくありません。"], warnings: [] };
+  const team = index.teams.get(String(op.teamId || ""));
+  if (!team) return { ok: false, errors: ["差し替え先のチームが見つかりません。"], warnings: [] };
+  const reason = typeof op.reason === "string" ? op.reason.trim().slice(0, 100) : "";
+  const current = parts[side];
+  const fromTeamId = current.type === "team" ? current.teamId : null;
+  if (fromTeamId === team.id) return { ok: false, errors: [`この枠はすでに「${team.name}」です。`], warnings: [] };
+  if (parts.some((p, i) => i !== side && p.type === "team" && p.teamId === team.id)) {
+    return { ok: false, errors: [`「${team.name}」はこの対戦の相手側に入っています。`], warnings: [] };
+  }
+  // 確認画面の1行目に、何を何に差し替えるかを出す
+  const warnings = [`「${label}」の「${participantLabel(index, current)}」を「${team.name}」に差し替えます。`];
+  const voided = fromTeamId ? orderOf(state, f.id, fromTeamId) : null;
+  if (voided) {
+    warnings.push(`${index.teams.get(fromTeamId)?.name ?? fromTeamId}のオーダー（${ORDER_STATUS_LABEL[voided.status]}）は無効になります。内容は履歴に残ります。`);
+  }
+  const p = effectivePlacement(f, fs);
+  if (p) {
+    for (const other of index.fixtures.values()) {
+      if (other.id === f.id) continue;
+      const ofs = fixtureState(state, other.id);
+      if (ofs.progress === PROGRESS.finished) continue;
+      const op2 = effectivePlacement(other, ofs);
+      if (op2 && overlaps(p, op2) && fixedTeamIds(other, ofs).indexOf(team.id) >= 0) {
+        warnings.push(`「${team.name}」が「${fixtureLabel(other)}」と時間重複します。`);
+      }
+    }
+  }
+  if (!options.force) return { ok: false, needsConfirm: true, errors: [], warnings };
+
+  const next = voided ? putOrder(state, f.id, fromTeamId, null) : clone(state);
+  const nfs = { ...fixtureState(next, f.id) };
+  const teams = { ...(nfs.teams || {}) };
+  const original = list(f.participants)[side];
+  if (original && original.type === "team" && original.teamId === team.id) delete teams[side];
+  else teams[side] = team.id;
+  if (Object.keys(teams).length) nfs.teams = teams;
+  else delete nfs.teams;
+  const entry = { at: now, side, from: fromTeamId, fromLabel: participantLabel(index, current), to: team.id, reason };
+  if (voided) entry.voidedOrder = voided;
+  nfs.teamHistory = [...list(nfs.teamHistory), entry];
+  next.fixtures[f.id] = nfs;
+  const detail = { side, from: fromTeamId, to: team.id, reason };
+  if (voided) detail.voidedOrder = voided;
+  if (warnings.length > 1) detail.warnings = warnings.slice(1);
+  return { ok: true, state: commit(next, "teamSet", [f.id], detail, now), warnings, voidedTeamId: voided ? fromTeamId : null };
+}
+
 /** 参加者の端末から送れる操作 */
 export const PUBLIC_OP_TYPES = ["orderSubmit"];
 
@@ -853,6 +1049,8 @@ export const OP_TYPES = [
   "orderPaper",
   "orderClear",
   "orderSettings",
+  "playerSet",
+  "teamSet",
 ];
 
 /**
@@ -884,6 +1082,10 @@ export function applyOp(index, state, op, now, options = {}) {
       return applyOrderClear(index, state, op, now);
     case "orderSettings":
       return applyOrderSettings(index, state, op, now);
+    case "playerSet":
+      return applyPlayerSet(index, state, op, now, options);
+    case "teamSet":
+      return applyTeamSet(index, state, op, now, options);
     default:
       return { ok: false, errors: ["不明な操作です。"], warnings: [] };
   }

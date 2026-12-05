@@ -15,7 +15,14 @@
 <body>
   <header class="topbar">
     <!-- ヘッダーは大会名を主役にし、「はねまわし」はフッターへ（docs/11）。日付は時計の上に出る -->
-    <h1 id="event-name" class="event-title">本部 タイムテーブル</h1>
+    <!-- 画面の切り替えは左のメニュー（ふだんは閉じておく。docs/11） -->
+    <button type="button" id="nav-open" class="nav-btn" aria-label="メニューを開く" aria-controls="nav-drawer" aria-expanded="false" hidden>
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>
+    </button>
+    <div class="title-box">
+      <span id="view-name" class="view-name"></span>
+      <h1 id="event-name" class="event-title">本部 タイムテーブル</h1>
+    </div>
     <div class="topbar-meta">
       <button type="button" id="store-label" class="pill pill-btn" title="保存先・接続の設定">この端末に保存</button>
       <span class="clock-box">
@@ -25,6 +32,24 @@
       <button type="button" id="open-import" class="btn-outline">JSON読込</button>
     </div>
   </header>
+
+  <!-- 左のメニュー（docs/11）。アドレスの # で覚える（hq/#players）。結果は手順5で足す -->
+  <dialog id="nav-drawer" class="drawer" aria-label="本部の画面">
+    <nav class="drawer-nav" id="drawer-nav" tabindex="-1">
+      <div class="drawer-head">
+        <span class="drawer-title">本部の画面</span>
+        <button type="button" id="nav-close" class="btn-text" aria-label="メニューを閉じる">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <a href="#timetable" data-view="timetable">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4z"/><path d="M4 10h16"/><path d="M10 10v10"/></svg>タイムテーブル
+      </a>
+      <a href="#players" data-view="players">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 3.5a4 4 0 0 1 0 7"/><path d="M19 14a7 7 0 0 1 3 6"/></svg>選手
+      </a>
+    </nav>
+  </dialog>
 
   <main>
     <section id="import-panel" class="panel" hidden>
@@ -56,7 +81,7 @@
       </div>
       <section id="unscheduled" class="panel" hidden>
         <h2>未配置の対戦</h2>
-        <p class="hint">対戦を選んで「コート・時間変更」で配置します。</p>
+        <p class="hint">対戦を選んで「対戦の編集」→「コート・時間を変える」で配置します。</p>
         <ul id="unscheduled-list" class="unsched-list"></ul>
       </section>
       <details class="panel" id="order-panel">
@@ -71,6 +96,15 @@
         <summary>操作履歴</summary>
         <ol id="log" class="log" reversed></ol>
       </details>
+    </section>
+
+    <section id="players-view" hidden>
+      <div class="pl-tools">
+        <label class="pl-filter">部 <select id="pl-division"></select></label>
+        <input type="search" id="pl-search" class="pl-search" placeholder="チーム名・選手名で探す" aria-label="チーム名・選手名で探す">
+      </div>
+      <p class="hint">当日の選手の追加・変更・削除をします。前の内容は操作履歴に残ります。別のチームに出る場合は、そのチームに追加してください。</p>
+      <div id="pl-teams" class="pl-teams"></div>
     </section>
 
     <section id="empty" class="panel" hidden>
@@ -91,12 +125,20 @@
     </span>
     <button type="button" class="btn-primary" id="act-start">試合開始</button>
     <button type="button" class="btn-primary" id="act-end">終了</button>
+    <!-- 取消は開始・終了の押し間違いを戻すもの。終了の近くに控えめに置く（docs/11） -->
+    <button type="button" class="btn-text" id="act-undo" title="選んだ対戦の状態を1段階戻します（進行中→開始前、終了→進行中）">取消</button>
     <span class="bar-sep" aria-hidden="true"></span>
-    <button type="button" class="btn-outline" id="act-move">コート・時間変更</button>
-    <button type="button" class="btn-outline" id="act-swap" title="開始前の対戦を2件選ぶと、コートと開始時刻を交換します">入れ替え</button>
     <button type="button" class="btn-outline" id="act-order" title="選んだ対戦のオーダーの確認・代理入力・紙受領">オーダー</button>
-    <span class="bar-sep" aria-hidden="true"></span>
-    <button type="button" class="btn-outline" id="act-undo" title="選んだ対戦の状態を1段階戻します（進行中→開始前、終了→進行中）">取消</button>
+    <!-- 予定やチームを動かす操作はメニューにまとめる（docs/11） -->
+    <span class="menu-wrap">
+      <button type="button" class="btn-outline" id="act-edit" aria-haspopup="menu" aria-expanded="false" aria-controls="edit-menu">対戦の編集</button>
+      <div id="edit-menu" class="menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-act="move">コート・時間を変える<span class="menu-why"></span></button>
+        <button type="button" role="menuitem" data-act="team">チームを差し替える<span class="menu-why"></span></button>
+        <button type="button" role="menuitem" data-act="swap">入れ替える<span class="menu-why"></span></button>
+        <button type="button" role="menuitem" data-act="shift">時間をずらす<span class="menu-why"></span></button>
+      </div>
+    </span>
     <!-- 選択の補助（ふだんはショートカットキーを使うので控えめにする） -->
     <span class="bar-sep" aria-hidden="true"></span>
     <span class="sel-tools">
@@ -117,6 +159,50 @@
       <div class="row">
         <button type="submit" value="ok" class="btn-primary">変更する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="team-dialog">
+    <form method="dialog" id="team-form">
+      <h2>チームの差し替え</h2>
+      <p id="td-target"></p>
+      <label>差し替える枠 <select id="td-side"></select></label>
+      <label>新しいチーム <select id="td-team"></select></label>
+      <label>理由（任意） <input type="text" id="td-reason" class="text-input" maxlength="100" placeholder="例：棄権のため"></label>
+      <p class="hint">差し替えると、前のチームのオーダーは無効になります（内容は履歴に残ります）。開始前の対戦だけ差し替えられます。</p>
+      <div id="td-history"></div>
+      <ul id="td-errors" class="msg-list error"></ul>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary">差し替える</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="player-dialog">
+    <form method="dialog" id="player-form">
+      <h2 id="pd-title">選手の追加</h2>
+      <p id="pd-team" class="hint"></p>
+      <p id="pd-removed-note" class="pd-note" hidden>この選手は削除済みです。オーダーの選択肢に出ません。</p>
+      <div class="pd-fields">
+        <label class="pd-field">名前 <input type="text" id="pd-name" class="text-input" maxlength="40" autocomplete="off"></label>
+        <div class="pd-pair">
+          <label class="pd-field">性別 <select id="pd-gender">
+            <option value="">未登録</option>
+            <option value="male">男性</option>
+            <option value="female">女性</option>
+          </select></label>
+          <label class="pd-field">年齢 <span class="pd-age"><input type="number" id="pd-age" class="text-input" min="1" max="129" inputmode="numeric"> 歳</span></label>
+        </div>
+        <p class="hint pd-help">年齢は空欄でもかまいません。</p>
+      </div>
+      <ul id="pd-errors" class="msg-list error"></ul>
+      <div class="row pd-actions">
+        <button type="submit" value="ok" class="btn-primary">保存する</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+        <!-- 削除はオーダーの選択肢から外すだけ。提出済みのオーダーと履歴の名前は残り、取り消せる -->
+        <button type="button" id="pd-delete" class="btn-text danger-text pd-side"></button>
       </div>
     </form>
   </dialog>
@@ -168,7 +254,7 @@
       <div id="od-override" class="od-override"></div>
       <ul id="od-errors" class="msg-list error"></ul>
       <div class="row">
-        <button type="button" id="od-close" class="btn-outline">閉じる</button>
+        <button type="button" id="od-close" class="btn-outline btn-icon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>閉じる</button>
       </div>
     </div>
   </dialog>

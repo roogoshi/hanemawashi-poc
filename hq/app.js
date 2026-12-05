@@ -20,8 +20,12 @@ import {
   hasOperations,
   initialState,
   participantLabel,
+  participantsOf,
+  playerOf,
 } from "./model.js";
 import { createOrderUi } from "./orders-ui.js";
+import { createPlayersUi } from "./players-ui.js";
+import { createTeamsUi } from "./teams-ui.js";
 import { GasError, callGas, createStore, loadSettings, saveSettings } from "./store.js";
 
 const SCHEMA_URL = "../interop/operations-export-v1.schema.json";
@@ -40,6 +44,8 @@ const OP_LABEL = {
   orderPaper: "紙オーダー受領",
   orderClear: "オーダー取り消し",
   orderSettings: "オーダーの設定",
+  playerSet: "選手の追加・変更・削除",
+  teamSet: "チームの差し替え",
 };
 
 const $ = id => document.getElementById(id);
@@ -57,8 +63,12 @@ let multiMode = false;
 // 保存中（共有のときは GAS の応答待ち）。この間は操作ボタンを押せない
 let busy = false;
 let grid = { start: 540, end: 1080, rows: 27 };
-// オーダーの画面（orders-ui.js）。保存は runOp を使う
+// オーダーの画面（orders-ui.js）・選手のタブ（players-ui.js）・チームの差し替え（teams-ui.js）。保存は runOp を使う
 let orderUi = null;
+let playersUi = null;
+let teamsUi = null;
+// 表示中のタブ（timetable / players）。アドレスの # で覚える
+let view = "timetable";
 // 表の行は20分ごとに線を引くが、位置は5分単位で計算する（1試合15分などの大会でも正しい位置と高さにする）
 const GRID_STEP = 5;
 const STEPS_PER_SLOT = SLOT_MINUTES / GRID_STEP;
@@ -80,9 +90,15 @@ async function boot() {
     getState: () => state,
     runOp: (op, options) => runOp(op, options),
     el,
+    icon,
     toast,
     formatMinute,
   });
+  const shared = { getIndex: () => index, getState: () => state, runOp: (op, options) => runOp(op, options), el, clockText, icon };
+  playersUi = createPlayersUi(shared);
+  teamsUi = createTeamsUi(shared);
+  window.addEventListener("hashchange", showView);
+  bindNav();
   tickClock();
   window.addEventListener("resize", fitGrid);
   window.visualViewport?.addEventListener("resize", fitGrid);
@@ -135,20 +151,76 @@ function setData(data, nextState) {
   selected = new Set([...selected].filter(id => index.fixtures.has(id)));
   $("event-name").textContent = data.tournament.name;
   $("empty").hidden = true;
-  $("board").hidden = false;
-  render();
+  $("nav-open").hidden = false;
+  showView();
 }
 
 function showEmpty() {
   $("board").hidden = true;
+  $("players-view").hidden = true;
+  $("nav-open").hidden = true;
+  $("view-name").textContent = "";
+  $("actionbar").hidden = false;
   $("empty").hidden = false;
   updateActions();
+}
+
+const VIEW_NAME = {
+  timetable: "タイムテーブル",
+  players: "選手",
+};
+
+/** アドレスの # に合わせて画面を切り替える（#players：選手、ほか：タイムテーブル） */
+function showView() {
+  view = location.hash === "#players" ? "players" : "timetable";
+  for (const link of document.querySelectorAll("#nav-drawer [data-view]")) {
+    if (link.dataset.view === view) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  closeNav();
+  if (!index) return;
+  $("view-name").textContent = VIEW_NAME[view];
+  document.title = `はねまわし 本部 ${VIEW_NAME[view]}`;
+  closeEditMenu();
+  $("board").hidden = view !== "timetable";
+  $("players-view").hidden = view !== "players";
+  // 操作バーはタイムテーブルの対戦を操作するもの。選手のタブでは出さない
+  $("actionbar").hidden = view !== "timetable";
+  reserveBarSpace();
+  render();
+}
+
+/** 左のメニュー：ボタンで開き、項目・外側・Esc・×で閉じる */
+function bindNav() {
+  const drawer = $("nav-drawer");
+  $("nav-open").addEventListener("click", () => {
+    closeEditMenu();
+    drawer.showModal();
+    $("nav-open").setAttribute("aria-expanded", "true");
+    $("drawer-nav").focus();
+  });
+  $("nav-close").addEventListener("click", closeNav);
+  // 項目は今の画面でも閉じる（# が変わらないと hashchange が来ないため）
+  for (const link of drawer.querySelectorAll("[data-view]")) link.addEventListener("click", closeNav);
+  drawer.addEventListener("click", event => {
+    if (event.target === drawer) closeNav();
+  });
+  drawer.addEventListener("close", () => $("nav-open").setAttribute("aria-expanded", "false"));
+}
+
+function closeNav() {
+  const drawer = $("nav-drawer");
+  if (drawer.open) drawer.close();
 }
 
 // ---------------------------------------------------------------------------
 // 描画
 // ---------------------------------------------------------------------------
 function render() {
+  if (view === "players") {
+    playersUi.render();
+    return;
+  }
   computeGridRange();
   renderLegend();
   renderGrid();
@@ -166,7 +238,7 @@ function render() {
  */
 /** ページの下に操作バーの高さ分の余白を取る（一番下のフッターなどが操作バーの裏に隠れないように） */
 function reserveBarSpace() {
-  document.body.style.paddingBottom = `${$("actionbar").offsetHeight + 24}px`;
+  document.body.style.paddingBottom = `${$("actionbar").hidden ? 0 : $("actionbar").offsetHeight + 24}px`;
 }
 
 function fitGrid() {
@@ -238,15 +310,19 @@ function renderLegend() {
     span.prepend(sw);
     box.appendChild(span);
   }
-  const movedLegend = el("span", "legend-ic", "編集済み（コート・時間を変更）");
-  movedLegend.prepend(icon("history"));
-  box.appendChild(movedLegend);
   // オーダーの丸（チーム名の左）
   for (const [cls, label] of [["", "オーダー未提出"], ["done", "提出済み"], ["paper", "紙受領"]]) {
     const span = el("span", "legend-ic", label);
     span.prepend(el("span", `order-dot ${cls}`.trim()));
     box.appendChild(span);
   }
+  // 変更したときだけ表に出る印は後ろに置く（docs/11）
+  const movedLegend = el("span", "legend-ic", "編集済み（コート・時間を変更）");
+  movedLegend.prepend(icon("history"));
+  box.appendChild(movedLegend);
+  const teamLegend = el("span", "legend-ic", "チーム差し替え");
+  teamLegend.prepend(icon("swapTeam"));
+  box.appendChild(teamLegend);
   const counts = { notStarted: 0, inProgress: 0, finished: 0 };
   for (const f of index.fixtures.values()) counts[fixtureState(state, f.id).progress]++;
   box.appendChild(el("span", null, `開始前 ${counts.notStarted}／進行中 ${counts.inProgress}／終了 ${counts.finished}（全${index.fixtures.size}対戦）`));
@@ -315,11 +391,19 @@ function renderFixture(f, fs, p) {
   top.appendChild(el("span", "num", fixtureTitle(f)));
   block.appendChild(top);
 
-  const parts = Array.isArray(f.participants) ? f.participants : [];
-  parts.slice(0, 2).forEach(part => {
+  const parts = participantsOf(f, fs);
+  parts.slice(0, 2).forEach((part, i) => {
     const side = el("div", "side" + (part.type === "team" ? "" : " tbd"));
     side.appendChild(orderUi.dotFor(f.id, part.type === "team" ? part.teamId : null));
     side.appendChild(el("span", "name", participantLabel(index, part)));
+    // 差し替えた枠には控えめな印（docs/07）。元のチームと理由は吹き出しで見られる
+    const replaced = fs.teams && fs.teams[i] ? [...(fs.teamHistory || [])].reverse().find(h => h.side === i) : null;
+    if (replaced) {
+      const mark = el("span", "replaced");
+      mark.appendChild(icon("swapTeam"));
+      mark.title = `差し替え（元：${replaced.fromLabel}${replaced.reason ? `、${replaced.reason}` : ""}）`;
+      side.appendChild(mark);
+    }
     block.appendChild(side);
   });
 
@@ -375,7 +459,7 @@ function renderUnscheduled() {
   $("unscheduled").hidden = rows.length === 0;
   for (const f of rows) {
     const li = el("li");
-    const parts = (Array.isArray(f.participants) ? f.participants : []).slice(0, 2).map(part => participantLabel(index, part));
+    const parts = participantsOf(f, fixtureState(state, f.id)).slice(0, 2).map(part => participantLabel(index, part));
     const btn = el("button", "unsched-item" + (selected.has(f.id) ? " selected" : ""), `${fixtureTitle(f)}（${parts.join(" 対 ") || "出場未定"}）`);
     btn.type = "button";
     btn.dataset.id = f.id;
@@ -407,6 +491,19 @@ function renderLog() {
     }
     if (entry.op.startsWith("order") && entry.op !== "orderSettings" && entry.detail && entry.detail.teamId) {
       text += `（${index.teams.get(entry.detail.teamId)?.name ?? entry.detail.teamId}）`;
+    }
+    if (entry.op === "teamSet" && entry.detail) {
+      const name = id => (id ? index.teams.get(id)?.name ?? id : "未確定の枠");
+      text += `（${name(entry.detail.from)} → ${name(entry.detail.to)}${entry.detail.reason ? `、${entry.detail.reason}` : ""}）`;
+    }
+    if (entry.op === "playerSet" && entry.detail) {
+      const after = entry.detail.after || playerOf(index, state, entry.detail.playerId) || {};
+      const team = index.teams.get(entry.detail.teamId)?.name ?? entry.detail.teamId;
+      const what = !entry.detail.before ? "追加"
+        : after.removed && !entry.detail.before.removed ? "削除"
+        : !after.removed && entry.detail.before.removed ? "削除の取り消し"
+        : "変更";
+      text += `${team} ${after.name ?? ""}（${what}）`;
     }
     const li = el("li", null, text);
     if (entry.device) li.appendChild(el("span", "log-device", entry.device));
@@ -496,21 +593,71 @@ function updateActions() {
       : matchMedia("(pointer: coarse)").matches ? "「複数選択」でまとめて選べます" : `${mod}・Shift＋クリックで複数選択`;
   $("act-start").disabled = !fx.length || progress.some(p => p !== PROGRESS.notStarted);
   $("act-end").disabled = !fx.length || progress.some(p => p !== PROGRESS.inProgress);
-  const allPlacedNotStarted = fx.length > 0
-    && progress.every(p => p === PROGRESS.notStarted)
-    && fx.every(f => effectivePlacement(f, fixtureState(state, f.id)));
-  // 1件：コート・時間変更（未配置の対戦の配置も兼ねる）。複数：まとめて時間をずらす
-  $("act-move").textContent = fx.length > 1 ? "時間をずらす" : "コート・時間変更";
-  $("act-move").disabled = fx.length === 1 ? progress[0] !== PROGRESS.notStarted : !allPlacedNotStarted;
-  $("act-swap").disabled = fx.length !== 2
-    || progress.some(p => p !== PROGRESS.notStarted)
-    || fx.some(f => !effectivePlacement(f, fixtureState(state, f.id)));
   $("act-undo").disabled = fx.length !== 1 || progress[0] === PROGRESS.notStarted;
   $("act-order").disabled = fx.length !== 1;
+  $("act-edit").disabled = !fx.length;
   $("act-clear").disabled = !fx.length;
   if (busy) {
-    for (const id of ["act-start", "act-end", "act-move", "act-swap", "act-undo", "act-order"]) $(id).disabled = true;
+    for (const id of ["act-start", "act-end", "act-edit", "act-undo", "act-order"]) $(id).disabled = true;
   }
+  if ($("act-edit").disabled) closeEditMenu();
+  else if (!$("edit-menu").hidden) fillEditMenu();
+}
+
+/**
+ * 「対戦の編集」のメニューで押せるもの（docs/11）。押せないものは理由を返す。
+ * 1件：コート・時間を変える（未配置の対戦の配置も兼ねる）／チームを差し替える。2件：入れ替える。2件以上：時間をずらす
+ */
+function editActions() {
+  const fx = selectedFixtures();
+  const states = fx.map(f => fixtureState(state, f.id));
+  const notStarted = states.every(fs => fs.progress === PROGRESS.notStarted);
+  const placed = fx.every((f, i) => {
+    const p = effectivePlacement(f, states[i]);
+    return p && !p.multiCourt;
+  });
+  const started = "開始前の対戦だけ使えます";
+  return {
+    move: fx.length !== 1 ? "1件選ぶと使えます" : !notStarted ? started : "",
+    team: fx.length !== 1 ? "1件選ぶと使えます" : !notStarted ? started : "",
+    swap: fx.length !== 2 ? "2件選ぶと使えます" : !notStarted ? started : !placed ? "未配置・複数コートの対戦は使えません" : "",
+    shift: fx.length < 2 ? "2件以上選ぶと使えます" : !notStarted ? started : !placed ? "未配置・複数コートの対戦は使えません" : "",
+  };
+}
+
+function fillEditMenu() {
+  const why = editActions();
+  for (const item of $("edit-menu").querySelectorAll("[data-act]")) {
+    const reason = why[item.dataset.act];
+    item.disabled = Boolean(reason) || busy;
+    item.querySelector(".menu-why").textContent = reason;
+  }
+}
+
+function toggleEditMenu() {
+  if (!$("edit-menu").hidden) {
+    closeEditMenu();
+    return;
+  }
+  fillEditMenu();
+  $("edit-menu").hidden = false;
+  $("act-edit").setAttribute("aria-expanded", "true");
+  const first = $("edit-menu").querySelector("[data-act]:not(:disabled)");
+  if (first) first.focus();
+}
+
+function closeEditMenu() {
+  if (!$("edit-menu") || $("edit-menu").hidden) return;
+  $("edit-menu").hidden = true;
+  $("act-edit").setAttribute("aria-expanded", "false");
+}
+
+function runEditAction(act) {
+  closeEditMenu();
+  if (act === "move") openMove();
+  else if (act === "team") teamsUi.open([...selected][0]);
+  else if (act === "swap") doSwap();
+  else if (act === "shift") openShift();
 }
 
 /**
@@ -519,7 +666,7 @@ function updateActions() {
  * 共有のときは、ほかの端末の操作で判定が変わることがある（GASの判定を正とする）。
  * errorBox を渡すと、誤りをダイアログの中に出す。
  */
-async function runOp(op, { title, success, errorBox } = {}) {
+async function runOp(op, { title, success, errorBox, ask } = {}) {
   if (busy || !index) return false;
   const showErrors = errors => {
     if (errorBox) errorBox.replaceChildren(...errors.map(msg => el("li", null, msg)));
@@ -532,8 +679,11 @@ async function runOp(op, { title, success, errorBox } = {}) {
     return false;
   }
   if (!local.ok) {
-    if (!(await confirmWarnings(title, local.warnings))) return false;
+    if (!(await confirmWarnings(title, [...(ask || []), ...local.warnings]))) return false;
     force = true;
+  } else if (ask) {
+    // 削除など、警告がなくても確かめてから行う操作
+    if (!(await confirmWarnings(title, ask))) return false;
   }
   setBusy(true);
   try {
@@ -649,10 +799,6 @@ async function submitShift(event) {
 }
 
 function openMove() {
-  if (selected.size > 1) {
-    openShift();
-    return;
-  }
   const [id] = [...selected];
   const f = index.fixtures.get(id);
   const p = effectivePlacement(f, fixtureState(state, id));
@@ -801,6 +947,7 @@ function bindEvents() {
   });
   document.addEventListener("keydown", event => {
     if (document.querySelector("dialog[open]")) return;
+    if (view !== "timetable") return;
     const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
     if (event.key === "Escape" && selected.size) {
       selected.clear();
@@ -815,8 +962,27 @@ function bindEvents() {
   $("act-start").addEventListener("click", doStart);
   $("act-end").addEventListener("click", doEnd);
   $("act-undo").addEventListener("click", doUndo);
-  $("act-move").addEventListener("click", openMove);
-  $("act-swap").addEventListener("click", doSwap);
+  $("act-edit").addEventListener("click", toggleEditMenu);
+  $("edit-menu").addEventListener("click", event => {
+    const item = event.target.closest("[data-act]");
+    if (item && !item.disabled) runEditAction(item.dataset.act);
+  });
+  $("edit-menu").addEventListener("keydown", event => {
+    const items = [...$("edit-menu").querySelectorAll("[data-act]:not(:disabled)")];
+    const i = items.indexOf(document.activeElement);
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      closeEditMenu();
+      $("act-edit").focus();
+    } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && items.length) {
+      event.preventDefault();
+      items[(i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+    }
+  });
+  // メニューの外を押したら閉じる
+  document.addEventListener("pointerdown", event => {
+    if (!event.target.closest(".menu-wrap")) closeEditMenu();
+  });
   $("act-order").addEventListener("click", () => {
     const [id] = [...selected];
     if (id) orderUi.open(id);
@@ -1007,6 +1173,11 @@ const ICON_PATHS = {
   history: ["M3 12a9 9 0 1 0 2.64-6.36L3 8", "M3 3v5h5", "M12 7v5l3 2"],
   print: ["M7 9V3h10v6", "M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2", "M7 14h10v7H7z"],
   clipboardPen: ["M9 4h6v3H9z", "M15 5h2a2 2 0 0 1 2 2v4", "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4", "M18.4 13.6l2 2L15 21h-2v-2z"],
+  swapTeam: ["M4 8h13", "M14 5l3 3-3 3", "M20 16H7", "M10 13l-3 3 3 3"],
+  plus: ["M12 5v14", "M5 12h14"],
+  paper: ["M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5", "M9 13h6", "M9 17h4"],
+  trash: ["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 13h10l1-13", "M9 7V4h6v3"],
+  undo: ["M9 14L4 9l5-5", "M4 9h10a6 6 0 0 1 0 12h-3"],
 };
 
 function icon(name) {

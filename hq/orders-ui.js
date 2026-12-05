@@ -15,12 +15,13 @@ import {
   orderMatchesFor,
   orderOf,
   orderSettingsOf,
+  playerOf,
   teamPlayers,
   validateOrder,
 } from "./model.js";
 
 /**
- * ctx: { getIndex, getState, runOp, el, toast, formatMinute, isBusy }
+ * ctx: { getIndex, getState, runOp, el, icon, toast, formatMinute, isBusy }
  * 戻り値：{ open(fixtureId), render(), dotFor(fixtureId, teamId), openSettings() }
  */
 export function createOrderUi(ctx) {
@@ -100,9 +101,15 @@ export function createOrderUi(ctx) {
     $("od-errors").replaceChildren();
     const sides = $("od-sides");
     sides.replaceChildren();
-    const teams = fixedTeamIds(f);
+    const teams = fixedTeamIds(f, fs);
     if (!teams.length) sides.appendChild(el("p", "hint", "出場チームが決まっていません。"));
     for (const teamId of teams) sides.appendChild(renderSide(f, teamId, matches));
+    // チームの差し替えで無効にしたオーダー（中身は履歴に残っている）
+    for (const h of fs.teamHistory || []) {
+      if (!h.voidedOrder) continue;
+      const name = index.teams.get(h.from)?.name ?? h.from;
+      sides.appendChild(el("p", "hint od-voided", `差し替えで無効：${name}のオーダー（${ORDER_STATUS_LABEL[h.voidedOrder.status]}${h.voidedOrder.pairs ? `：${h.voidedOrder.pairs.map(pair => pair.map(playerName).join("・")).join("／")}` : ""}）`));
+    }
     renderMatchOverride(f);
   }
 
@@ -139,9 +146,9 @@ export function createOrderUi(ctx) {
     const edit = button(order && order.pairs ? "修正" : "代理入力", "btn-outline", () => {
       editingTeam = teamId;
       renderDialog();
-    });
+    }, "clipboardPen");
     buttons.appendChild(edit);
-    if (!order) buttons.appendChild(button("紙で受け取った", "btn-outline", () => markPaper(f, teamId)));
+    if (!order) buttons.appendChild(button("紙で受け取った", "btn-outline", () => markPaper(f, teamId), "paper"));
     if (order) buttons.appendChild(button("取り消し", "btn-text danger-text", () => clearOrder(f, teamId)));
     box.appendChild(buttons);
     return box;
@@ -273,7 +280,7 @@ export function createOrderUi(ctx) {
     let missing = 0;
     for (const f of index.fixtures.values()) {
       const fs = fixtureState(state, f.id);
-      const teams = fixedTeamIds(f);
+      const teams = fixedTeamIds(f, fs);
       if (!teams.length) continue;
       const lacking = teams.filter(t => !orderOf(state, f.id, t));
       if (fs.progress === PROGRESS.notStarted) missing += lacking.length;
@@ -437,15 +444,17 @@ export function createOrderUi(ctx) {
   // -------------------------------------------------------------------------
   // 小物
   // -------------------------------------------------------------------------
-  function button(text, className, onClick) {
-    const b = el("button", className, text);
+  /** iconName を渡すと頭に印を付ける */
+  function button(text, className, onClick, iconName) {
+    const b = el("button", iconName ? `${className} btn-icon` : className, text);
+    if (iconName) b.prepend(ctx.icon(iconName));
     b.type = "button";
     b.addEventListener("click", onClick);
     return b;
   }
 
   function playerName(id) {
-    const p = (ctx.getIndex().data.players || []).find(x => x.id === id);
+    const p = playerOf(ctx.getIndex(), ctx.getState(), id);
     return p ? p.name : "（不明な選手）";
   }
 
