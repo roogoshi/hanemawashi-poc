@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>はねまわし オーダー提出</title>
+  <!-- フォント：Google Fonts（無料）。読み込めない場合は端末のフォントで表示する -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=Zen+Maru+Gothic:wght@700&display=swap">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <!-- ヘッダーは大会名と自チーム名を主役にする。「はねまわし」はフッターへ（docs/11） -->
+    <p id="event-name" class="event-name"></p>
+    <div id="team-bar" class="team-bar" hidden>
+      <div class="team-id">
+        <span id="team-tag" class="team-tag"></span>
+        <span id="team-name" class="team-name"></span>
+      </div>
+      <button type="button" id="change-team" class="btn-outline btn-small">チーム変更</button>
+    </div>
+  </header>
+
+  <main>
+    <p id="loading" class="status-line">読み込み中…</p>
+    <section id="load-error" class="notice error" hidden>
+      <p id="load-error-text"></p>
+      <button type="button" id="retry" class="btn-outline">読み込み直す</button>
+    </section>
+
+    <!-- チームの選択 -->
+    <section id="team-select" hidden>
+      <h1 class="page-title">チームを選んでください</h1>
+      <div class="filters">
+        <label class="field">
+          <span>部</span>
+          <select id="division-filter"></select>
+        </label>
+        <label class="field grow">
+          <span>名前で探す</span>
+          <input id="team-search" type="search" autocomplete="off" placeholder="チーム名の一部">
+        </label>
+      </div>
+      <ul id="team-list" class="team-list"></ul>
+      <p id="team-empty" class="status-line" hidden>見つかりません。</p>
+    </section>
+
+    <!-- 選んだチーム -->
+    <section id="team-view" hidden>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" class="tab" id="tab-fixtures" aria-selected="true" aria-controls="panel-fixtures">対戦一覧</button>
+        <button type="button" role="tab" class="tab" id="tab-players" aria-selected="false" aria-controls="panel-players">登録選手</button>
+      </div>
+      <div class="refresh-row">
+        <span id="loaded-at" class="muted small"></span>
+        <button type="button" id="refresh" class="btn-text btn-small">最新にする</button>
+      </div>
+      <div id="panel-fixtures" role="tabpanel" aria-labelledby="tab-fixtures">
+        <ul id="fixture-list" class="fixture-list"></ul>
+        <p id="fixture-todo-empty" class="status-line" hidden>これから出すオーダーはありません。</p>
+        <p id="fixture-empty" class="status-line" hidden>このチームの対戦はまだありません。</p>
+        <section id="fixture-done" class="fixture-done" hidden>
+          <h2 class="section-title">提出済み・開始済み</h2>
+          <ul id="fixture-done-list" class="fixture-list"></ul>
+        </section>
+      </div>
+      <div id="panel-players" role="tabpanel" aria-labelledby="tab-players" hidden>
+        <ul id="player-list" class="player-list"></ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- オーダーの入力と確認 -->
+  <dialog id="order-dialog" class="order-dialog">
+    <form id="order-form" method="dialog">
+      <h2 id="order-title">オーダー</h2>
+      <div id="order-vs" class="order-vs"></div>
+      <p id="order-when" class="order-when"></p>
+      <div id="order-edit">
+        <p id="order-hints" class="hint"></p>
+        <div id="order-matches" class="order-matches"></div>
+      </div>
+      <div id="order-confirm" hidden>
+        <p class="confirm-lead">この内容で送信します。送信した後は変更できません（変更は本部に申し出てください）。</p>
+        <ol id="confirm-list" class="confirm-list"></ol>
+      </div>
+      <ul id="order-messages" class="messages" aria-live="polite"></ul>
+      <div class="dialog-buttons">
+        <button type="button" id="order-back" class="btn-text">戻る</button>
+        <button type="button" id="order-cancel" class="btn-text">閉じる</button>
+        <button type="button" id="order-next" class="btn-primary">確認へ</button>
+        <button type="button" id="order-send" class="btn-primary" hidden>送信する</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="site-footer">
+    <span class="footer-logo">はねまわし</span>
+    <small class="footer-credit">© 2026 WSS.RIO</small>
+  </footer>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

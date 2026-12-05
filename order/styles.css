@@ -1,0 +1,194 @@
+/* 参加者のオーダー提出。テーマ：Soft Apple Minimal（docs/11）。本部画面と同じ色・太さの決まり */
+:root {
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --ink: #33333a;
+  --ink-2: #55555c;
+  --muted: #71717a;
+  --faint: #a1a1aa;
+  --line: #e5e5ea;
+  --accent: #06b6d4;
+  --accent-strong: #0aa2bd;
+  --accent-on: #ffffff;
+  --accent-soft: #e3f8fc;
+  --accent-ink: #0e7490;
+  --run: #3b6fd8;
+  --run-soft: #e3eefd;
+  --done: #ececef;
+  --amber: #b45309;
+  --danger: #d93025;
+  --danger-soft: #fdecea;
+  --radius-card: 14px;
+  --radius-btn: 9px;
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, .04), 0 4px 16px rgba(0, 0, 0, .04);
+  /* 太さ：見出し・強調は中太（500）にとどめ、太字（700）はロゴだけにする */
+  --w-medium: 500;
+  --font: "DM Sans", "Zen Kaku Gothic New", system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  --font-logo: "Zen Maru Gothic", "Zen Kaku Gothic New", sans-serif;
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 640px; margin: 0 auto; padding: 16px 16px 48px; }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.muted { color: var(--muted); }
+.small { font-size: .82rem; }
+
+/* ヘッダー：大会名、部・リーグと自チーム名（2行まで）、目立つアウトラインの「チーム変更」（docs/03・docs/11） */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px;
+  padding: 10px 16px;
+  background: rgba(255, 255, 255, .82);
+  backdrop-filter: saturate(180%) blur(16px);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  border-bottom: 1px solid var(--line);
+}
+.event-name { flex: 1 1 100%; margin: 0; color: var(--ink-2); font-size: .9rem; font-weight: var(--w-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-bar { flex: 1 1 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; min-width: 0; }
+.team-bar .btn-outline { flex: none; white-space: nowrap; }
+.team-id { display: grid; gap: 2px; min-width: 0; }
+.team-name { font-size: 1.15rem; line-height: 1.35; font-weight: var(--w-medium); color: var(--ink); overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.team-tag { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--ink-2); }
+.team-tag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--div-color, var(--faint)); flex: none; }
+
+/* フッター：ツール名と著作権表示 */
+.site-footer { display: flex; justify-content: center; align-items: baseline; gap: 10px; padding: 20px 16px 28px; color: var(--muted); font-size: .8rem; }
+.footer-logo { font-family: var(--font-logo); font-weight: 700; letter-spacing: .02em; }
+.footer-credit { font-size: .72rem; color: var(--faint); }
+
+/* ボタン：操作（タブとは別の見た目） */
+.btn-primary, .btn-outline, .btn-text {
+  min-height: 44px; padding: 8px 18px; border-radius: var(--radius-btn); font-weight: var(--w-medium);
+  transition: background-color .15s, border-color .15s, color .15s;
+}
+.btn-primary { background: var(--accent); color: var(--accent-on); border: 1px solid var(--accent); }
+.btn-primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.btn-primary:disabled { opacity: .45; cursor: default; }
+.btn-outline { background: var(--surface); color: var(--accent-ink); border: 2px solid var(--accent); }
+.btn-outline:hover { background: var(--accent-soft); }
+.btn-text { background: transparent; color: var(--muted); border: 0; }
+.btn-text:hover { color: var(--ink); background: var(--bg); }
+.btn-small { min-height: 36px; padding: 4px 12px; font-size: .86rem; }
+
+.status-line { color: var(--muted); text-align: center; padding: 24px 0; }
+.notice { padding: 14px 16px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-soft); }
+.notice.error { color: var(--danger); }
+.notice p { margin: 0 0 10px; white-space: pre-line; }
+
+/* チームの選択 */
+.page-title { font-size: 1.15rem; font-weight: var(--w-medium); margin: 8px 0 14px; }
+.filters { display: flex; gap: 10px; margin-bottom: 12px; }
+.field { display: grid; gap: 4px; font-size: .82rem; color: var(--muted); }
+.field.grow { flex: 1; }
+.field select, .field input {
+  min-height: 44px; padding: 6px 10px; border-radius: var(--radius-btn); border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font-size: 1rem;
+}
+.team-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.team-item {
+  width: 100%; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  min-height: 52px; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
+}
+.team-item:hover { border-color: var(--accent); }
+.team-item .tag { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+
+/* タブ：表示の切り替え。下線型でボタンと区別する（docs/03） */
+.tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.tab {
+  background: none; border: 0; padding: 10px 2px; margin-bottom: -1px; color: var(--muted);
+  border-bottom: 2px solid transparent; min-height: 44px;
+}
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: var(--w-medium); }
+.refresh-row { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 8px; }
+
+/* 対戦一覧 */
+.fixture-list, .player-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.fixture {
+  padding: 14px 16px; border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-soft);
+  display: grid; gap: 6px;
+}
+.fixture.inProgress { background: var(--run-soft); }
+.fixture.finished { background: var(--done); box-shadow: none; }
+.fixture-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.fixture-title { font-weight: var(--w-medium); }
+.fixture-state { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.fixture.inProgress .fixture-state { color: var(--run); font-weight: var(--w-medium); }
+.fixture-when { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: .92rem; }
+.fixture-when .estimate { color: var(--amber); margin-left: .5em; }
+.fixture-vs { color: var(--ink-2); font-size: .92rem; }
+.order-box { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 6px; font-size: .92rem; }
+.order-status { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.order-status .label { color: var(--ink-2); }
+.order-status .label.none { color: var(--amber); }
+.order-status .order-submit { margin-left: auto; }
+.order-note { margin: 0; color: var(--muted); font-size: .84rem; }
+
+.player-list li { padding: 12px 16px; border-radius: 12px; background: var(--surface); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+
+/* オーダーの入力 */
+dialog { border: 0; border-radius: 16px; padding: 18px 18px 14px; max-width: 560px; width: calc(100% - 20px); color: var(--ink); box-shadow: 0 16px 48px rgba(0, 0, 0, .14); }
+dialog::backdrop { background: rgba(30, 30, 36, .28); }
+dialog h2 { margin: 0 0 4px; font-size: 1.08rem; font-weight: var(--w-medium); }
+.hint { font-size: .82rem; color: var(--muted); margin: 8px 0; white-space: pre-line; }
+.order-matches { display: grid; gap: 12px; }
+.order-match { padding: 12px; border-radius: 12px; background: var(--bg); display: grid; gap: 8px; }
+.order-match .match-label { font-weight: var(--w-medium); }
+.order-match .match-rule { color: var(--muted); font-size: .8rem; margin-left: .5em; font-weight: 400; }
+.order-match select {
+  width: 100%; min-height: 44px; padding: 6px 10px; border-radius: var(--radius-btn); border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font-size: 1rem;
+}
+.confirm-lead { font-size: .9rem; color: var(--ink-2); }
+.messages { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; font-size: .86rem; color: var(--danger); }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.dialog-buttons .btn-text:first-child { margin-right: auto; }
+
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 20px; z-index: 40; max-width: calc(100% - 32px);
+  padding: 10px 16px; border-radius: 12px; background: rgba(51, 51, 58, .94); color: #fff; font-size: .9rem; white-space: pre-line;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .12);
+}
+.toast.error { background: var(--danger); }
+
+/* 提出済み・開始済みは下にまとめ、控えめに見せる */
+.fixture-done { margin-top: 24px; }
+.section-title { font-size: .9rem; font-weight: var(--w-medium); color: var(--muted); margin: 0 0 8px; }
+.fixture-done .fixture { padding: 10px 14px; gap: 4px; }
+.fixture-done .fixture-when, .fixture-done .fixture-vs { font-size: .86rem; }
+.order-details summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; cursor: pointer; min-height: 32px; }
+.order-details summary::-webkit-details-marker { display: none; }
+.order-details .label { color: var(--ink-2); }
+.order-open { font-size: .82rem; color: var(--accent-ink); display: inline-flex; align-items: center; gap: 4px; }
+.order-open::after { content: ""; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform .15s; }
+.order-details[open] .order-open::after { transform: rotate(-135deg) translateY(-1px); }
+
+/* 控えと確認の一覧：試合名と選手名の2列にして、選手名の書き始めをそろえる。控えは「提出済み」より少し右から */
+.order-copy, .confirm-list { display: grid; grid-template-columns: auto 1fr; column-gap: .8em; row-gap: 4px; margin: 8px 0; padding: 0; list-style: none; }
+.order-copy { margin: 6px 0 0; padding-left: .8em; }
+.order-copy li, .confirm-list li { display: contents; }
+.match-name { color: var(--muted); white-space: nowrap; }
+.pair-names { min-width: 0; color: var(--ink-2); }
+.pair-name { white-space: nowrap; }
+
+/* オーダー入力の対戦の札：自チーム（中太）VS 相手 */
+.order-vs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 8px 0 2px; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.order-vs .own { font-weight: var(--w-medium); color: var(--ink); }
+.order-vs .opp-group { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; }
+.order-vs .vs { flex: none; color: var(--muted); font-size: .78rem; letter-spacing: .04em; }
+.order-vs .opp { color: var(--ink); min-width: 0; }
+.order-when { margin: 4px 2px 0; color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
+
+/* 男・女の札（淡い色＋文字） */
+.badges { display: inline-flex; gap: 6px; flex: none; }
+.badge { display: inline-flex; align-items: center; justify-content: center; min-width: 1.9em; height: 1.6em; padding: 0 .5em; border-radius: 999px; font-size: .86rem; line-height: 1; white-space: nowrap; }
+.badge.male { background: #e3eefd; color: #2f5fb3; }
+.badge.female { background: #fde8ec; color: #b23a55; }
+.badge.outline { border: 1px solid var(--line); color: var(--muted); background: transparent; }
