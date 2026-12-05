@@ -14,10 +14,8 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="title">
-      <strong>はねまわし</strong>
-      <span id="event-name">本部 タイムテーブル</span>
-    </div>
+    <!-- ヘッダーは大会名を主役にし、「はねまわし」はフッターへ（docs/11）。日付は時計の上に出る -->
+    <h1 id="event-name" class="event-title">本部 タイムテーブル</h1>
     <div class="topbar-meta">
       <button type="button" id="store-label" class="pill pill-btn" title="保存先・接続の設定">この端末に保存</button>
       <span class="clock-box">
@@ -61,6 +59,14 @@
         <p class="hint">対戦を選んで「コート・時間変更」で配置します。</p>
         <ul id="unscheduled-list" class="unsched-list"></ul>
       </section>
+      <details class="panel" id="order-panel">
+        <summary>オーダーの状況 <span id="order-count" class="order-count"></span></summary>
+        <div class="order-tools">
+          <label class="order-check"><input type="checkbox" id="order-show-all"> 提出済み・開始後も表示</label>
+          <button type="button" id="order-open-settings" class="btn-outline">オーダーの設定</button>
+        </div>
+        <ul id="order-list" class="order-list"></ul>
+      </details>
       <details class="panel">
         <summary>操作履歴</summary>
         <ol id="log" class="log" reversed></ol>
@@ -73,6 +79,11 @@
     </section>
   </main>
 
+  <footer class="site-footer">
+    <span class="footer-logo">はねまわし</span>
+    <small class="footer-credit">© 2026 WSS.RIO</small>
+  </footer>
+
   <div class="actionbar" id="actionbar">
     <span class="sel-box">
       <span id="selection-info" class="sel-info">未選択</span>
@@ -83,6 +94,7 @@
     <span class="bar-sep" aria-hidden="true"></span>
     <button type="button" class="btn-outline" id="act-move">コート・時間変更</button>
     <button type="button" class="btn-outline" id="act-swap" title="開始前の対戦を2件選ぶと、コートと開始時刻を交換します">入れ替え</button>
+    <button type="button" class="btn-outline" id="act-order" title="選んだ対戦のオーダーの確認・代理入力・紙受領">オーダー</button>
     <span class="bar-sep" aria-hidden="true"></span>
     <button type="button" class="btn-outline" id="act-undo" title="選んだ対戦の状態を1段階戻します（進行中→開始前、終了→進行中）">取消</button>
     <!-- 選択の補助（ふだんはショートカットキーを使うので控えめにする） -->
@@ -143,6 +155,52 @@
         <button type="submit" value="ok" class="btn-primary">保存して読み込み直す</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
         <button type="button" id="conn-backup" class="btn-text conn-backup" title="大会データと進行状態をファイルに保存します（通信できないときの備え）">控えを保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="order-dialog" class="order-dialog">
+    <div>
+      <h2 id="od-title">オーダー</h2>
+      <p id="od-sub" class="hint"></p>
+      <p class="hint">試合：<span id="od-rules"></span></p>
+      <div id="od-sides" class="od-sides"></div>
+      <div id="od-override" class="od-override"></div>
+      <ul id="od-errors" class="msg-list error"></ul>
+      <div class="row">
+        <button type="button" id="od-close" class="btn-outline">閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="os-dialog" class="os-dialog">
+    <form method="dialog" id="os-form">
+      <h2>オーダーの設定</h2>
+      <p id="os-note" class="hint"></p>
+      <h3 class="os-h">試合（基本）</h3>
+      <div id="os-matches"></div>
+      <div id="os-stages-box">
+        <h3 class="os-h">段階ごとの指定</h3>
+        <p class="hint">オープン戦など、基本と違う試合で行う段階だけチェックします。</p>
+        <div id="os-stages"></div>
+      </div>
+      <p id="os-fixtures" class="hint"></p>
+      <h3 class="os-h">選手の決まり</h3>
+      <label>女性の枠にも入れる男性の年齢 <span class="os-inline"><input type="number" id="os-senior" min="1" max="129" inputmode="numeric"> 歳以上（空欄：使わない）</span></label>
+      <label>1人が出られる試合数 <span class="os-inline"><input type="number" id="os-max-per" min="1" max="9" inputmode="numeric"> 試合まで</span></label>
+      <label>2試合以上に出てよい人数（1チーム） <span class="os-inline"><input type="number" id="os-max-multi" min="0" max="9" inputmode="numeric"> 人まで</span></label>
+      <h3 class="os-h">提出期限</h3>
+      <label>期限 <select id="os-deadline">
+        <option value="none">なし（未提出の警告だけ）</option>
+        <option value="beforeStart">予定開始の何分前</option>
+        <option value="fixed">決まった時刻</option>
+      </select></label>
+      <label id="os-deadline-min-box">予定開始の <span class="os-inline"><input type="number" id="os-deadline-min" min="0" max="600" inputmode="numeric"> 分前まで</span></label>
+      <label id="os-deadline-time-box">時刻 <input type="time" id="os-deadline-time"></label>
+      <ul id="os-errors" class="msg-list error"></ul>
+      <div class="row">
+        <button type="submit" value="ok" class="btn-primary">保存する</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
       </div>
     </form>
   </dialog>

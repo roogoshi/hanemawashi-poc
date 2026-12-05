@@ -37,12 +37,40 @@ export function buildIndex(data) {
   };
 }
 
+// 部の色（本部・参加者の画面で共通）。ユーザー指定の色相を、テーマに合わせて彩度を抑えた色
+export const DIVISION_COLOR_BY_NAME = {
+  "1部": "#f2a65a",
+  "2部": "#5b8def",
+  "3部": "#5fb98a",
+  "4部": "#a98bdc",
+};
+export const DIVISION_COLORS = [
+  "#5b8def",
+  "#5fb98a",
+  "#f2a65a",
+  "#a98bdc",
+  "#e8857a",
+  "#7f8fd6",
+  "#b59a86",
+  "#e58bb0",
+];
+
+/** 部の色。名前が「1部」などに一致すればその色、ほかは部の並び順で色を回す */
+export function divisionColor(index, divisionId) {
+  const name = index.divisions.get(divisionId)?.name;
+  if (name && DIVISION_COLOR_BY_NAME[name]) return DIVISION_COLOR_BY_NAME[name];
+  const i = index.divisionOrder.indexOf(divisionId);
+  return DIVISION_COLORS[(i < 0 ? 0 : i) % DIVISION_COLORS.length];
+}
+
 export function initialState(data) {
   return {
     tournamentId: data.tournament.id,
     version: 0,
     importedAt: null,
     fixtures: {},
+    orders: {},
+    orderSettings: null,
     log: [],
   };
 }
@@ -53,6 +81,7 @@ export function fixtureState(state, fixtureId) {
 
 /** 運営実績（開始・終了・配置変更）が1件でもあるか。再取り込みの可否判定に使う。 */
 export function hasOperations(state) {
+  if (Object.values(state.orders || {}).some(byTeam => Object.keys(byTeam || {}).length)) return true;
   return Object.values(state.fixtures).some(fs => fs.progress !== PROGRESS.notStarted || fs.override);
 }
 
@@ -184,6 +213,13 @@ export function applyStart(index, state, ids, now, options = {}) {
     for (const dep of list(f.dependsOnFixtureIds)) {
       if (fixtureState(state, dep).progress !== PROGRESS.finished) {
         warnings.push(`「${label}」の前提対戦「${fixtureLabel(index.fixtures.get(dep))}」が終了していません。`);
+      }
+    }
+    // オーダー未提出は警告（docs/04。開始は妨げない）。オーダーの設定を保存した大会だけ（使っていない大会で毎回出さない）
+    if (state.orderSettings) {
+      for (const t of fixedTeamIds(f)) {
+        const byTeam = state.orders && state.orders[f.id];
+        if (!(byTeam && byTeam[t])) warnings.push(`「${label}」の${index.teams.get(t)?.name ?? t}のオーダーが未提出です。`);
       }
     }
   }
@@ -440,16 +476,18 @@ function minuteOfEventDay(index, iso) {
   return Math.round((at - dayStart) / 60000);
 }
 
+// 見込みを出す最小のずれ。本部（タイムテーブルの説明）は5分、参加者の画面は30分（docs/11）
 export const ESTIMATE_MIN_OFFSET = 5;
+export const ESTIMATE_MIN_OFFSET_PUBLIC = 30;
 const ESTIMATE_MAX_OFFSET = 240;
 
 /**
  * 見込み時刻（docs/11 2026-12-05 決定）。予定は変えずに、コートの進み具合から開始の見込みを出す。
  * ずれ＝同じコートで実際に始まった対戦のうち予定が最も遅いものの「実際の開始−予定の開始」。
- * 対象はその対戦より予定が後の開始前の対戦。ずれが5分未満、または4時間を超える（日付違いの記録など）ときは null。
+ * 対象はその対戦より予定が後の開始前の対戦。ずれが minOffset 分未満、または4時間を超える（日付違いの記録など）ときは null。
  * 戻り値：{ startMinute（5分単位に丸め）, offsetMinutes（負＝早い、正＝遅れ）}
  */
-export function estimatedStart(index, state, fixtureId) {
+export function estimatedStart(index, state, fixtureId, minOffset = ESTIMATE_MIN_OFFSET) {
   const f = index.fixtures.get(fixtureId);
   if (!f) return null;
   const fs = fixtureState(state, fixtureId);
@@ -469,12 +507,353 @@ export function estimatedStart(index, state, fixtureId) {
   const actual = minuteOfEventDay(index, ref.fs.actualStart);
   if (actual === null) return null;
   const offset = actual - ref.placement.startMinute;
-  if (Math.abs(offset) < ESTIMATE_MIN_OFFSET || Math.abs(offset) > ESTIMATE_MAX_OFFSET) return null;
+  if (Math.abs(offset) < minOffset || Math.abs(offset) > ESTIMATE_MAX_OFFSET) return null;
   return { startMinute: Math.round((p.startMinute + offset) / 5) * 5, offsetMinutes: offset };
 }
 
+// ---------------------------------------------------------------------------
+// オーダー（docs/05、docs/11 2026-12-05 決定）
+// ---------------------------------------------------------------------------
+
+export const GENDER_RULE = {
+  any: "any",
+  male: "male",
+  female: "female",
+  mixed: "mixed",
+};
+
+export const GENDER_RULE_LABEL = {
+  any: "条件なし",
+  male: "男子",
+  female: "女子",
+  mixed: "混合",
+};
+
+export const ORDER_STATUS = {
+  web: "web",
+  proxy: "proxy",
+  paper: "paper",
+};
+
+export const ORDER_STATUS_LABEL = {
+  none: "未提出",
+  web: "Web提出",
+  proxy: "代理入力",
+  paper: "紙受領（未入力）",
+};
+
+/** 大会データから作るオーダー設定の初期値。大会ごとに本部の設定で変える。 */
+export function defaultOrderSettings(data) {
+  const base = data && data.rules && data.rules.base;
+  const count = base && Number.isInteger(base.matchCount) && base.matchCount > 0 ? base.matchCount : 3;
+  return {
+    matches: Array.from({ length: count }, (_, i) => ({ name: `D${i + 1}`, gender: GENDER_RULE.any })),
+    // 段階（オープン戦など）・対戦ごとに試合の決め方を変える場合（なければ matches を使う）
+    stageMatches: {},
+    fixtureMatches: {},
+    seniorMaleAsFemaleAge: null,
+    maxMatchesPerPlayer: 2,
+    maxMultiMatchPlayers: 1,
+    deadline: { type: "none", minutesBefore: 30, time: null },
+    accessCode: false,
+  };
+}
+
+/** 試合の名前と性別の条件（「D1（混合）」、条件なしは名前だけ） */
+export function matchLabel(m) {
+  return m.gender === GENDER_RULE.any ? m.name : `${m.name}（${GENDER_RULE_LABEL[m.gender]}）`;
+}
+
+export function orderSettingsOf(index, state) {
+  return (state && state.orderSettings) || defaultOrderSettings(index.data);
+}
+
+/**
+ * その対戦の試合の決め方（名前と性別の条件の並び）。対戦ごとの指定 → 段階ごとの指定 → 大会の基本 の順に使う。
+ * オープン戦など、混合でない対戦や試合数の違う対戦に対応するため（docs/11 2026-12-05）。
+ */
+export function orderMatchesFor(index, state, fixtureId) {
+  const settings = orderSettingsOf(index, state);
+  const f = index.fixtures.get(fixtureId);
+  const byFixture = settings.fixtureMatches && settings.fixtureMatches[fixtureId];
+  if (Array.isArray(byFixture) && byFixture.length) return byFixture;
+  const byStage = f && settings.stageMatches && settings.stageMatches[f.stageId];
+  if (Array.isArray(byStage) && byStage.length) return byStage;
+  return settings.matches;
+}
+
+function checkMatchList(matches, where, errors) {
+  if (!Array.isArray(matches) || !matches.length || matches.length > 9) {
+    errors.push(`${where}の試合の数は1〜9にしてください。`);
+    return;
+  }
+  matches.forEach((m, i) => {
+    if (!m || typeof m.name !== "string" || !m.name.trim()) errors.push(`${where}の${i + 1}試合目の名前を入れてください。`);
+    if (!m || !GENDER_RULE[m.gender]) errors.push(`${where}の${i + 1}試合目の性別の条件が正しくありません。`);
+  });
+}
+
+/** 設定の形を確かめる。正しくなければエラーの文の配列を返す。 */
+export function checkOrderSettings(settings) {
+  const errors = [];
+  if (!settings) return ["設定がありません。"];
+  checkMatchList(settings.matches, "基本", errors);
+  for (const [key, label] of [["stageMatches", "段階"], ["fixtureMatches", "対戦"]]) {
+    const map = settings[key];
+    if (map === undefined) continue;
+    if (!map || typeof map !== "object" || Array.isArray(map)) {
+      errors.push(`${label}ごとの試合の指定が正しくありません。`);
+      continue;
+    }
+    for (const [id, matches] of Object.entries(map)) checkMatchList(matches, `${label}「${id}」`, errors);
+  }
+  const age = settings.seniorMaleAsFemaleAge;
+  if (age !== null && !(Number.isInteger(age) && age > 0 && age < 130)) errors.push("女性の枠に入れる男性の年齢が正しくありません。");
+  if (!(Number.isInteger(settings.maxMatchesPerPlayer) && settings.maxMatchesPerPlayer >= 1)) errors.push("1人が出られる試合数は1以上にしてください。");
+  if (!(Number.isInteger(settings.maxMultiMatchPlayers) && settings.maxMultiMatchPlayers >= 0)) errors.push("2試合以上に出てよい人数は0以上にしてください。");
+  const d = settings.deadline || {};
+  if (["none", "beforeStart", "fixed"].indexOf(d.type) < 0) errors.push("提出期限の種類が正しくありません。");
+  if (d.type === "beforeStart" && !(Number.isInteger(d.minutesBefore) && d.minutesBefore >= 0 && d.minutesBefore <= 600)) {
+    errors.push("提出期限（開始の何分前）が正しくありません。");
+  }
+  if (d.type === "fixed" && !(Number.isInteger(d.time) && d.time >= 0 && d.time < 2880)) errors.push("提出期限の時刻が正しくありません。");
+  return errors;
+}
+
+/** 選手の一覧（チームID → 選手）。後の段階で本部の選手変更を重ねる。 */
+export function teamPlayers(index, state, teamId) {
+  return list(index.data.players)
+    .filter(p => p.teamId === teamId)
+    .sort((a, b) => (a.registrationOrder || 0) - (b.registrationOrder || 0));
+}
+
+function canPlayMale(p) {
+  return p.gender === "male";
+}
+
+/** N歳以上の男性は、男性の枠にも女性の枠にも入れる（docs/11） */
+function canPlayFemale(p, settings) {
+  if (p.gender === "female") return true;
+  if (p.gender !== "male") return false;
+  if (p.asFemale === true) return true; // 参加者向けのデータ（publicData）には年齢がない
+  const age = settings.seniorMaleAsFemaleAge;
+  return age !== null && age !== undefined && Number.isInteger(p.age) && p.age >= age;
+}
+
+/** 参加者の画面に渡す大会データ。選手の年齢と運営向けの項目を外し、女性の枠に入れるか（asFemale）だけを残す。 */
+export function publicData(data, settings) {
+  const keep = [
+    "schemaVersion",
+    "divisions",
+    "leagues",
+    "titles",
+    "stages",
+    "courts",
+    "teams",
+    "placementSlots",
+    "rules",
+    "fixtures",
+  ];
+  const out = {};
+  for (const k of keep) if (data[k] !== undefined) out[k] = data[k];
+  const t = data.tournament || {};
+  out.tournament = { id: t.id, name: t.name, eventDate: t.eventDate, startMinute: t.startMinute };
+  out.players = list(data.players).map(p => {
+    const q = { id: p.id, teamId: p.teamId, name: p.name, registrationOrder: p.registrationOrder };
+    if (p.gender) q.gender = p.gender;
+    if (canPlayFemale(p, settings) && p.gender === "male") q.asFemale = true;
+    return q;
+  });
+  return out;
+}
+
+/** 1試合の2人が性別の条件に合うか。合わなければ理由の文を返す。 */
+function genderProblem(rule, a, b, settings) {
+  if (rule === GENDER_RULE.any) return null;
+  const missing = [a, b].filter(p => p.gender !== "male" && p.gender !== "female");
+  if (missing.length) return `${missing.map(p => p.name).join("・")}の性別が登録されていません`;
+  const seniorNote = settings.seniorMaleAsFemaleAge !== null && settings.seniorMaleAsFemaleAge !== undefined ? `${settings.seniorMaleAsFemaleAge}歳以上の男性は女性の枠にも入れます` : "";
+  if (rule === GENDER_RULE.male) return canPlayMale(a) && canPlayMale(b) ? null : "男子の試合です";
+  if (rule === GENDER_RULE.female) return canPlayFemale(a, settings) && canPlayFemale(b, settings) ? null : `女子の試合です${seniorNote ? `（${seniorNote}）` : ""}`;
+  const ok = (canPlayMale(a) && canPlayFemale(b, settings)) || (canPlayMale(b) && canPlayFemale(a, settings));
+  return ok ? null : `混合の試合です（男性1人と女性1人${seniorNote ? `。${seniorNote}` : ""}）`;
+}
+
+/**
+ * オーダーの中身を確かめる。pairs は試合ごとの選手IDの組 [[id, id], ...]。
+ * errors：形の誤り（どの場合も保存しない）、rules：大会の決まりに合わない点（参加者は不可、本部は確認のうえ可）。
+ */
+export function validateOrder(index, state, fixtureId, teamId, pairs) {
+  const settings = orderSettingsOf(index, state);
+  const matches = orderMatchesFor(index, state, fixtureId);
+  const errors = [];
+  const rules = [];
+  const players = new Map(teamPlayers(index, state, teamId).map(p => [p.id, p]));
+  if (!Array.isArray(pairs) || pairs.length !== matches.length) {
+    return { errors: [`${matches.length}試合分の選手を選んでください。`], rules };
+  }
+  const count = new Map();
+  pairs.forEach((pair, i) => {
+    const name = matches[i].name;
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair[0] || !pair[1]) {
+      errors.push(`${name}の選手を2人選んでください。`);
+      return;
+    }
+    if (pair[0] === pair[1]) {
+      errors.push(`${name}で同じ選手が2回選ばれています。`);
+      return;
+    }
+    const ps = pair.map(id => players.get(id));
+    if (ps.some(p => !p)) {
+      errors.push(`${name}にこのチームの登録選手ではない人が入っています。`);
+      return;
+    }
+    const problem = genderProblem(matches[i].gender, ps[0], ps[1], settings);
+    if (problem) rules.push(`${name}：${problem}。`);
+    pair.forEach(id => count.set(id, (count.get(id) || 0) + 1));
+  });
+  if (errors.length) return { errors, rules };
+  for (const [id, n] of count) {
+    if (n > settings.maxMatchesPerPlayer) rules.push(`${players.get(id).name}が${n}試合に入っています（1人${settings.maxMatchesPerPlayer}試合まで）。`);
+  }
+  const multi = [...count].filter(([, n]) => n >= 2).map(([id]) => players.get(id).name);
+  if (multi.length > settings.maxMultiMatchPlayers) {
+    rules.push(settings.maxMultiMatchPlayers === 0
+      ? `同じ選手が2試合以上に出ることはできません（${multi.join("・")}）。`
+      : `2試合以上に出られるのは${settings.maxMultiMatchPlayers}人までです（${multi.join("・")}）。`);
+  }
+  return { errors, rules };
+}
+
+export function orderOf(state, fixtureId, teamId) {
+  const byTeam = state.orders && state.orders[fixtureId];
+  return (byTeam && byTeam[teamId]) || null;
+}
+
+/** 提出期限（開催日0時からの分）。期限なし・開始未定なら null。 */
+export function orderDeadlineMinute(index, state, fixtureId) {
+  const d = orderSettingsOf(index, state).deadline || { type: "none" };
+  if (d.type === "fixed") return d.time;
+  if (d.type !== "beforeStart") return null;
+  const f = index.fixtures.get(fixtureId);
+  const p = f && effectivePlacement(f, fixtureState(state, fixtureId));
+  return p ? p.startMinute - d.minutesBefore : null;
+}
+
+function orderTarget(index, state, fixtureId, teamId) {
+  const f = index.fixtures.get(fixtureId);
+  if (!f) return { error: "対戦が見つかりません。" };
+  const team = index.teams.get(teamId);
+  if (!team || fixedTeamIds(f).indexOf(teamId) < 0) return { error: `「${fixtureLabel(f)}」に出場するチームではありません。` };
+  return { fixture: f, team };
+}
+
+function putOrder(state, fixtureId, teamId, order) {
+  const next = clone(state);
+  if (!next.orders) next.orders = {};
+  if (!next.orders[fixtureId]) next.orders[fixtureId] = {};
+  if (order) next.orders[fixtureId][teamId] = order;
+  else {
+    delete next.orders[fixtureId][teamId];
+    if (!Object.keys(next.orders[fixtureId]).length) delete next.orders[fixtureId];
+  }
+  return next;
+}
+
+/**
+ * 参加者の提出（1対戦につき自チーム1回だけ。再提出・上書きはできない）。
+ * 決まりに合わない場合・期限後・開始後は受け付けない。
+ */
+export function applyOrderSubmit(index, state, op, now) {
+  const { fixture, team, error } = orderTarget(index, state, op.fixtureId, op.teamId);
+  if (error) return { ok: false, errors: [error], warnings: [] };
+  const label = fixtureLabel(fixture);
+  const current = orderOf(state, fixture.id, team.id);
+  if (current) {
+    const how = current.status === ORDER_STATUS.paper ? "紙で受け取り済み" : "提出済み";
+    return { ok: false, errors: [`「${label}」の${team.name}のオーダーは${how}です。直す場合は本部に申し出てください。`], warnings: [] };
+  }
+  if (fixtureState(state, fixture.id).progress !== PROGRESS.notStarted) {
+    return { ok: false, errors: [`「${label}」は開始しているため、提出できません。本部に申し出てください。`], warnings: [] };
+  }
+  const deadline = orderDeadlineMinute(index, state, fixture.id);
+  const nowMinute = minuteOfEventDay(index, now);
+  if (deadline !== null && nowMinute !== null && nowMinute > deadline) {
+    return { ok: false, errors: [`「${label}」の提出期限を過ぎています。本部に申し出てください。`], warnings: [] };
+  }
+  const { errors, rules } = validateOrder(index, state, fixture.id, team.id, op.pairs);
+  if (errors.length || rules.length) return { ok: false, errors: [...errors, ...rules], warnings: [] };
+  const order = { status: ORDER_STATUS.web, pairs: op.pairs.map(p => [String(p[0]), String(p[1])]), at: now };
+  const next = putOrder(state, fixture.id, team.id, order);
+  return { ok: true, state: commit(next, "orderSubmit", [fixture.id], { teamId: team.id, pairs: order.pairs }, now), warnings: [] };
+}
+
+/**
+ * 本部の代理入力・修正（期限後・開始後も可）。大会の決まりに合わない点は警告（force で保存）。
+ * 前の中身は履歴（log の detail.before）に残す。
+ */
+export function applyOrderSet(index, state, op, now, options = {}) {
+  const { fixture, team, error } = orderTarget(index, state, op.fixtureId, op.teamId);
+  if (error) return { ok: false, errors: [error], warnings: [] };
+  const { errors, rules } = validateOrder(index, state, fixture.id, team.id, op.pairs);
+  if (errors.length) return { ok: false, errors, warnings: rules };
+  if (rules.length && !options.force) return { ok: false, needsConfirm: true, errors: [], warnings: rules };
+  const before = orderOf(state, fixture.id, team.id);
+  const order = { status: ORDER_STATUS.proxy, pairs: op.pairs.map(p => [String(p[0]), String(p[1])]), at: now };
+  if (before && before.status === ORDER_STATUS.web) order.webAt = before.at;
+  const next = putOrder(state, fixture.id, team.id, order);
+  const detail = { teamId: team.id, pairs: order.pairs, before: before || null };
+  if (rules.length) detail.warnings = rules;
+  return { ok: true, state: commit(next, "orderSet", [fixture.id], detail, now), warnings: rules };
+}
+
+/** 紙のオーダーを受け取った（中身はまだ入れない）。提出済みの場合は不可。 */
+export function applyOrderPaper(index, state, op, now) {
+  const { fixture, team, error } = orderTarget(index, state, op.fixtureId, op.teamId);
+  if (error) return { ok: false, errors: [error], warnings: [] };
+  if (orderOf(state, fixture.id, team.id)) {
+    return { ok: false, errors: [`「${fixtureLabel(fixture)}」の${team.name}のオーダーはすでにあります。`], warnings: [] };
+  }
+  const next = putOrder(state, fixture.id, team.id, { status: ORDER_STATUS.paper, pairs: null, at: now });
+  return { ok: true, state: commit(next, "orderPaper", [fixture.id], { teamId: team.id }, now), warnings: [] };
+}
+
+/** 本部によるオーダーの取り消し（未提出に戻す）。中身は履歴に残す。 */
+export function applyOrderClear(index, state, op, now) {
+  const { fixture, team, error } = orderTarget(index, state, op.fixtureId, op.teamId);
+  if (error) return { ok: false, errors: [error], warnings: [] };
+  const before = orderOf(state, fixture.id, team.id);
+  if (!before) return { ok: false, errors: [`「${fixtureLabel(fixture)}」の${team.name}のオーダーはありません。`], warnings: [] };
+  const next = putOrder(state, fixture.id, team.id, null);
+  return { ok: true, state: commit(next, "orderClear", [fixture.id], { teamId: team.id, before }, now), warnings: [] };
+}
+
+export function applyOrderSettings(index, state, op, now) {
+  const settings = op.settings;
+  const errors = checkOrderSettings(settings);
+  if (errors.length) return { ok: false, errors, warnings: [] };
+  const next = clone(state);
+  next.orderSettings = JSON.parse(JSON.stringify(settings));
+  return { ok: true, state: commit(next, "orderSettings", [], null, now), warnings: [] };
+}
+
+/** 参加者の端末から送れる操作 */
+export const PUBLIC_OP_TYPES = ["orderSubmit"];
+
 /** 操作の種類（端末からGASへ送る操作。docs/13） */
-export const OP_TYPES = ["start", "end", "undo", "move", "swap", "shift"];
+export const OP_TYPES = [
+  "start",
+  "end",
+  "undo",
+  "move",
+  "swap",
+  "shift",
+  "orderSubmit",
+  "orderSet",
+  "orderPaper",
+  "orderClear",
+  "orderSettings",
+];
 
 /**
  * 操作を1つ適用する。画面（事前の判定）とGAS（保存前の判定）で同じものを使う。
@@ -495,6 +874,16 @@ export function applyOp(index, state, op, now, options = {}) {
       return applySwap(index, state, ids, now, options);
     case "shift":
       return applyShift(index, state, ids, Number(op.deltaMinutes), now, options);
+    case "orderSubmit":
+      return applyOrderSubmit(index, state, op, now);
+    case "orderSet":
+      return applyOrderSet(index, state, op, now, options);
+    case "orderPaper":
+      return applyOrderPaper(index, state, op, now);
+    case "orderClear":
+      return applyOrderClear(index, state, op, now);
+    case "orderSettings":
+      return applyOrderSettings(index, state, op, now);
     default:
       return { ok: false, errors: ["不明な操作です。"], warnings: [] };
   }

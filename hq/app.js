@@ -10,6 +10,7 @@ import {
   PROGRESS_LABEL,
   SLOT_MINUTES,
   applyOp,
+  divisionColor as divisionColorOf,
   basePlacement,
   buildIndex,
   effectivePlacement,
@@ -20,28 +21,11 @@ import {
   initialState,
   participantLabel,
 } from "./model.js";
+import { createOrderUi } from "./orders-ui.js";
 import { GasError, callGas, createStore, loadSettings, saveSettings } from "./store.js";
 
 const SCHEMA_URL = "../interop/operations-export-v1.schema.json";
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
-// 部の色（ユーザー指定の色相を、テーマに合わせて彩度を抑えた色）。
-// 名前が一致しない部は DIVISION_COLORS を順に使う
-const DIVISION_COLOR_BY_NAME = {
-  "1部": "#f2a65a",
-  "2部": "#5b8def",
-  "3部": "#5fb98a",
-  "4部": "#a98bdc",
-};
-const DIVISION_COLORS = [
-  "#5b8def",
-  "#5fb98a",
-  "#f2a65a",
-  "#a98bdc",
-  "#e8857a",
-  "#7f8fd6",
-  "#b59a86",
-  "#e58bb0",
-];
 const OP_LABEL = {
   start: "試合開始",
   end: "終了",
@@ -51,6 +35,11 @@ const OP_LABEL = {
   swap: "入れ替え",
   shift: "時間をずらす",
   import: "JSON取込",
+  orderSubmit: "オーダー提出",
+  orderSet: "オーダー代理入力・修正",
+  orderPaper: "紙オーダー受領",
+  orderClear: "オーダー取り消し",
+  orderSettings: "オーダーの設定",
 };
 
 const $ = id => document.getElementById(id);
@@ -68,6 +57,8 @@ let multiMode = false;
 // 保存中（共有のときは GAS の応答待ち）。この間は操作ボタンを押せない
 let busy = false;
 let grid = { start: 540, end: 1080, rows: 27 };
+// オーダーの画面（orders-ui.js）。保存は runOp を使う
+let orderUi = null;
 // 表の行は20分ごとに線を引くが、位置は5分単位で計算する（1試合15分などの大会でも正しい位置と高さにする）
 const GRID_STEP = 5;
 const STEPS_PER_SLOT = SLOT_MINUTES / GRID_STEP;
@@ -84,10 +75,24 @@ function gridRowFor(startMinute, endMinute) {
 async function boot() {
   bindStatus();
   bindEvents();
+  orderUi = createOrderUi({
+    getIndex: () => index,
+    getState: () => state,
+    runOp: (op, options) => runOp(op, options),
+    el,
+    toast,
+    formatMinute,
+  });
   tickClock();
   window.addEventListener("resize", fitGrid);
   window.visualViewport?.addEventListener("resize", fitGrid);
-  if (window.ResizeObserver) new ResizeObserver(fitGrid).observe($("actionbar"));
+  reserveBarSpace();
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      reserveBarSpace();
+      fitGrid();
+    }).observe($("actionbar"));
+  }
   setInterval(tickClock, 15000);
   try {
     const current = await store.loadCurrent();
@@ -128,7 +133,7 @@ function setData(data, nextState) {
   index = buildIndex(data);
   state = nextState;
   selected = new Set([...selected].filter(id => index.fixtures.has(id)));
-  $("event-name").textContent = `${data.tournament.name}（${data.tournament.eventDate}）`;
+  $("event-name").textContent = data.tournament.name;
   $("empty").hidden = true;
   $("board").hidden = false;
   render();
@@ -148,6 +153,7 @@ function render() {
   renderLegend();
   renderGrid();
   renderUnscheduled();
+  orderUi.render();
   renderLog();
   updateActions();
   tickClock();
@@ -158,6 +164,11 @@ function render() {
  * 表の枠の下端を、画面下の操作バーの上にそろえる。
  * 枠が操作バーの裏に入ると、横スクロールバーが隠れて横に動かせなくなるため（幅が狭いと操作バーが2段になる）。
  */
+/** ページの下に操作バーの高さ分の余白を取る（一番下のフッターなどが操作バーの裏に隠れないように） */
+function reserveBarSpace() {
+  document.body.style.paddingBottom = `${$("actionbar").offsetHeight + 24}px`;
+}
+
 function fitGrid() {
   const wrap = $("grid-wrap");
   const bar = $("actionbar");
@@ -196,10 +207,7 @@ function fixtureTitle(f) {
 }
 
 function divisionColor(divisionId) {
-  const name = index.divisions.get(divisionId)?.name;
-  if (name && DIVISION_COLOR_BY_NAME[name]) return DIVISION_COLOR_BY_NAME[name];
-  const i = index.divisionOrder.indexOf(divisionId);
-  return DIVISION_COLORS[(i < 0 ? 0 : i) % DIVISION_COLORS.length];
+  return divisionColorOf(index, divisionId);
 }
 
 function renderLegend() {
@@ -233,6 +241,12 @@ function renderLegend() {
   const movedLegend = el("span", "legend-ic", "編集済み（コート・時間を変更）");
   movedLegend.prepend(icon("history"));
   box.appendChild(movedLegend);
+  // オーダーの丸（チーム名の左）
+  for (const [cls, label] of [["", "オーダー未提出"], ["done", "提出済み"], ["paper", "紙受領"]]) {
+    const span = el("span", "legend-ic", label);
+    span.prepend(el("span", `order-dot ${cls}`.trim()));
+    box.appendChild(span);
+  }
   const counts = { notStarted: 0, inProgress: 0, finished: 0 };
   for (const f of index.fixtures.values()) counts[fixtureState(state, f.id).progress]++;
   box.appendChild(el("span", null, `開始前 ${counts.notStarted}／進行中 ${counts.inProgress}／終了 ${counts.finished}（全${index.fixtures.size}対戦）`));
@@ -304,9 +318,7 @@ function renderFixture(f, fs, p) {
   const parts = Array.isArray(f.participants) ? f.participants : [];
   parts.slice(0, 2).forEach(part => {
     const side = el("div", "side" + (part.type === "team" ? "" : " tbd"));
-    const dot = el("span", "order-dot");
-    dot.title = "オーダー未提出";
-    side.appendChild(dot);
+    side.appendChild(orderUi.dotFor(f.id, part.type === "team" ? part.teamId : null));
     side.appendChild(el("span", "name", participantLabel(index, part)));
     block.appendChild(side);
   });
@@ -330,9 +342,9 @@ function renderFixture(f, fs, p) {
     rm.appendChild(document.createTextNode("結果未入力"));
     icons.appendChild(rm);
   }
-  // 状態は最下行の右端。開始前は白い背景が基本の状態なのでマークを出さない
+  // 状態は最下行の右端。印は進行中（▶）だけ。開始前は白、終了は灰色の背景だけで表す（docs/11）
   const st = el("span", "state");
-  if (fs.progress !== PROGRESS.notStarted) st.appendChild(icon(fs.progress === PROGRESS.inProgress ? "play" : "check"));
+  if (fs.progress === PROGRESS.inProgress) st.appendChild(icon("play"));
   // 状態は背景色とマークで分かるので文字は出さない（凡例で説明）。最下行が折り返さないようにするため。
   // 進行中だけは実際の開始時刻を「12:03〜」の形で出す
   const startedAt = fs.progress === PROGRESS.inProgress && fs.actualStart ? clockText(fs.actualStart) : "";
@@ -392,6 +404,9 @@ function renderLog() {
       const at = p => `コート${c(p.courtId)} ${formatMinute(p.startMinute)}`;
       const [a, b] = entry.detail.from;
       text += `（${at(a)} ⇄ ${at(b)}）`;
+    }
+    if (entry.op.startsWith("order") && entry.op !== "orderSettings" && entry.detail && entry.detail.teamId) {
+      text += `（${index.teams.get(entry.detail.teamId)?.name ?? entry.detail.teamId}）`;
     }
     const li = el("li", null, text);
     if (entry.device) li.appendChild(el("span", "log-device", entry.device));
@@ -491,9 +506,10 @@ function updateActions() {
     || progress.some(p => p !== PROGRESS.notStarted)
     || fx.some(f => !effectivePlacement(f, fixtureState(state, f.id)));
   $("act-undo").disabled = fx.length !== 1 || progress[0] === PROGRESS.notStarted;
+  $("act-order").disabled = fx.length !== 1;
   $("act-clear").disabled = !fx.length;
   if (busy) {
-    for (const id of ["act-start", "act-end", "act-move", "act-swap", "act-undo"]) $(id).disabled = true;
+    for (const id of ["act-start", "act-end", "act-move", "act-swap", "act-undo", "act-order"]) $(id).disabled = true;
   }
 }
 
@@ -801,6 +817,15 @@ function bindEvents() {
   $("act-undo").addEventListener("click", doUndo);
   $("act-move").addEventListener("click", openMove);
   $("act-swap").addEventListener("click", doSwap);
+  $("act-order").addEventListener("click", () => {
+    const [id] = [...selected];
+    if (id) orderUi.open(id);
+  });
+  // ダブルクリック（タッチではダブルタップ）でもオーダー画面を開く
+  $("grid").addEventListener("dblclick", event => {
+    const block = event.target.closest(".fx");
+    if (block) orderUi.open(block.dataset.id);
+  });
   $("act-clear").addEventListener("click", () => { selected.clear(); refreshSelection(); });
   $("act-multi").addEventListener("click", () => {
     multiMode = !multiMode;
@@ -979,7 +1004,6 @@ function toast(message, isError = false) {
 
 const ICON_PATHS = {
   play: ["M7 5l12 7-12 7z"],
-  check: ["M5 12l4 4 10-10"],
   history: ["M3 12a9 9 0 1 0 2.64-6.36L3 8", "M3 3v5h5", "M12 7v5l3 2"],
   print: ["M7 9V3h10v6", "M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2", "M7 14h10v7H7z"],
   clipboardPen: ["M9 4h6v3H9z", "M15 5h2a2 2 0 0 1 2 2v4", "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4", "M18.4 13.6l2 2L15 21h-2v-2z"],
