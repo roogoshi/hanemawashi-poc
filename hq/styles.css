@@ -285,6 +285,7 @@ body.is-busy .actionbar { cursor: progress; }
 .match-editor { display: grid; gap: 4px; justify-items: start; }
 .match-rows { margin: 0; padding-left: 1.4em; display: grid; gap: 6px; width: 100%; }
 .match-row { display: flex; gap: 6px; align-items: center; }
-.match-row input { flex: 1; min-width: 0; }
+.match-row input { flex: 1; min-width: 4em; }
+.match-row select { flex: 2; width: auto; margin-top: 0; }
 .os-stage { padding: 8px 0; border-top: 1px dashed var(--line); }
 .os-check { display: inline-flex !important; align-items: center; gap: 6px; margin-top: 0 !important; }
