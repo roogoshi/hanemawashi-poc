@@ -83,6 +83,7 @@ export function initialState(data) {
     players: {},
     resultSettings: null,
     rankDecisions: {},
+    rankConfirmed: {},
     log: [],
   };
 }
@@ -94,6 +95,7 @@ export function fixtureState(state, fixtureId) {
 /** 運営実績（開始・終了・配置変更・チームの差し替え・オーダー・選手の変更・印刷・結果・順位の判断）が1件でもあるか。再取り込みの可否判定に使う。 */
 export function hasOperations(state) {
   if (Object.keys(state.rankDecisions || {}).length) return true;
+  if (Object.keys(state.rankConfirmed || {}).length) return true;
   if (Object.values(state.orders || {}).some(byTeam => Object.keys(byTeam || {}).length)) return true;
   if (Object.keys(state.players || {}).length) return true;
   return Object.values(state.fixtures).some(fs => fs.progress !== PROGRESS.notStarted || fs.override || fs.teams || fs.print || fs.result);
@@ -1033,7 +1035,7 @@ export function applyTeamSet(index, state, op, now, options = {}) {
   const detail = { side, from: fromTeamId, to: team.id, reason };
   if (voided) detail.voidedOrder = voided;
   if (warnings.length > 1) detail.warnings = warnings.slice(1);
-  return { ok: true, state: commit(next, "teamSet", [f.id], detail, now), warnings, voidedTeamId: voided ? fromTeamId : null };
+  return { ok: true, state: commit(next, "teamSet", [f.id], detail, now), warnings, voidedTeamId: voided ? fromTeamId : null, voidedOrders: voided ? [{ fixtureId: f.id, teamId: fromTeamId }] : [] };
 }
 
 /** 参加者の端末から送れる操作 */
@@ -1212,11 +1214,20 @@ export function defaultResultSettings() {
       "gameRate",
       "pointRate",
     ],
+    // 勝敗が決まったら残りのマッチを行わない段階の種類（docs/11。12/13大会は決勝・順位決定戦だけ）
+    stopWhenDecided: [
+      "final",
+      "knockout",
+    ],
   };
 }
 
+/** 結果の設定で選べる段階の種類（打ち切り） */
+export const STOP_STAGE_KINDS = ["league", "final", "knockout", "open"];
+
 export function resultSettingsOf(index, state) {
-  return (state && state.resultSettings) || defaultResultSettings();
+  // 打ち切りの設定がない前の保存は、初期値で補う
+  return { ...defaultResultSettings(), ...((state && state.resultSettings) || {}) };
 }
 
 /** 設定の形を確かめる。正しくなければエラーの文の配列を返す */
@@ -1232,6 +1243,8 @@ export function checkResultSettings(settings) {
     if (criteria.some(c => !RANK_CRITERIA[c])) errors.push("順位の基準が正しくありません。");
     if (new Set(criteria).size !== criteria.length) errors.push("順位の基準が重なっています。");
   }
+  const stop = settings.stopWhenDecided;
+  if (stop !== undefined && !(Array.isArray(stop) && stop.every(k => STOP_STAGE_KINDS.includes(k)))) errors.push("打ち切りの段階が正しくありません。");
   return errors;
 }
 
@@ -1240,8 +1253,16 @@ export function applyResultSettings(index, state, op, now) {
   if (errors.length) return { ok: false, errors, warnings: [] };
   const next = clone(state);
   const s = op.settings;
-  next.resultSettings = { games: s.games, points: s.points, cap: s.cap, criteria: s.criteria.slice() };
+  const stop = Array.isArray(s.stopWhenDecided) ? [...new Set(s.stopWhenDecided)] : defaultResultSettings().stopWhenDecided;
+  next.resultSettings = { games: s.games, points: s.points, cap: s.cap, criteria: s.criteria.slice(), stopWhenDecided: stop };
   return { ok: true, state: commit(next, "resultSettings", [], null, now), warnings: [] };
+}
+
+/** 勝敗が決まったら残りのマッチを行わない対戦か（結果の設定の段階の種類で決める） */
+export function stopsWhenDecided(index, state, fixtureId) {
+  const f = index.fixtures.get(fixtureId);
+  const kind = f ? index.stages.get(f.stageId)?.kind : null;
+  return Boolean(kind) && resultSettingsOf(index, state).stopWhenDecided.includes(kind);
 }
 
 /** 終わったゲームとして正しい点数か。正しければ null、正しくなければ理由の文 */
@@ -1368,17 +1389,21 @@ export function applyResultSet(index, state, op, now, options = {}) {
   if (matches.every(m => m.status === MATCH_STATUS.notPlayed)) warnings.push("すべての試合が未実施です。");
   const wins = [0, 1].map(i => outcomes.filter(o => o.winner === i).length);
   if (wins[0] === wins[1] && !warnings.length) warnings.push(`勝ったマッチの数が同じです（${wins[0]}－${wins[1]}）。引き分けとして保存します。`);
-  if (warnings.length && !options.force) return { ok: false, needsConfirm: true, errors: [], warnings };
   const next = clone(state);
   const before = fs.result || null;
   next.fixtures[f.id] = { ...fixtureState(next, f.id), result: { teams, matches, at: now } };
+  // 勝者・敗者の枠（「準決勝1の勝者」など）に反映する
+  const adv = advanceSlots(index, state, next, now);
+  warnings.push(...adv.warnings);
+  if (warnings.length && !options.force) return { ok: false, needsConfirm: true, errors: [], warnings };
   const detail = { before, score: `${wins[0]}－${wins[1]}` };
+  if (adv.changes.length) detail.changes = adv.changes;
   if (warnings.length) detail.warnings = warnings;
-  return { ok: true, state: commit(next, "resultSet", [f.id], detail, now), warnings };
+  return { ok: true, state: commit(next, "resultSet", [f.id, ...new Set(adv.changes.map(c => c.fixtureId))], detail, now), warnings, changes: adv.changes, voidedOrders: adv.voidedOrders };
 }
 
 /** 結果の取り消し（入れ間違いなど）。前の結果は履歴に残す */
-export function applyResultClear(index, state, op, now) {
+export function applyResultClear(index, state, op, now, options = {}) {
   const f = index.fixtures.get(String(op.fixtureId || ""));
   if (!f) return { ok: false, errors: ["対戦が見つかりません。"], warnings: [] };
   const fs = fixtureState(state, f.id);
@@ -1387,7 +1412,12 @@ export function applyResultClear(index, state, op, now) {
   const changed = { ...fixtureState(next, f.id) };
   delete changed.result;
   next.fixtures[f.id] = changed;
-  return { ok: true, state: commit(next, "resultClear", [f.id], { before: fs.result }, now), warnings: [] };
+  const adv = advanceSlots(index, state, next, now);
+  if (adv.warnings.length && !options.force) return { ok: false, needsConfirm: true, errors: [], warnings: adv.warnings };
+  const detail = { before: fs.result };
+  if (adv.changes.length) detail.changes = adv.changes;
+  if (adv.warnings.length) detail.warnings = adv.warnings;
+  return { ok: true, state: commit(next, "resultClear", [f.id, ...new Set(adv.changes.map(c => c.fixtureId))], detail, now), warnings: adv.warnings, changes: adv.changes, voidedOrders: adv.voidedOrders };
 }
 
 /** リーグのチーム（配置枠の順。空き枠は除く） */
@@ -1586,6 +1616,186 @@ export function applyRankSet(index, state, op, now) {
   return { ok: true, state: commit(next, "rankSet", [], { leagueId, teams, ranks: op.ranks === null ? null : byLeague[key].ranks, before }, now), warnings: [] };
 }
 
+// ---------------------------------------------------------------------------
+// 順位の確定と、決勝・順位決定戦の枠への反映（docs/07・docs/11）
+// 順位は本部が「確定」したときの形で残す（state.rankConfirmed[leagueId] = { ranks, at, played, total }）。
+// 決まった順位だけを確定できる（ranks に入るのは確定したチームだけ。例：1位だけ確定 → { A: 1 }）。
+// 確定のあとに結果が変わっても、確定した順位は変えない（画面で「確定のあとに変わった」と出す）。
+// 「Aリーグ1位」「準決勝1の勝者」の枠には、確定した順位・入った結果からチームを入れる（fs.teams と fs.autoTeams）。
+// ---------------------------------------------------------------------------
+
+/** 確定した順位でその順位のチーム（同じ順位が2チーム以上ならまだ決まらない） */
+function confirmedRankTeam(state, leagueId, rank) {
+  const c = state.rankConfirmed && state.rankConfirmed[leagueId];
+  if (!c) return null;
+  const hit = Object.keys(c.ranks).filter(t => c.ranks[t] === rank);
+  return hit.length === 1 ? hit[0] : null;
+}
+
+/** 対戦の勝者・敗者（結果がない、引き分けならまだ決まらない） */
+function outcomeTeam(index, state, fixtureId, outcome) {
+  const r = fixtureResult(index, state, fixtureId);
+  if (!r || r.winner === null || r.teams.length !== 2) return null;
+  return r.teams[outcome === "loser" ? 1 - r.winner : r.winner] || null;
+}
+
+/** 「Aリーグ1位」「Nの勝者」の枠に、今入るはずのチーム（決まらなければ null） */
+export function resolveSlot(index, state, participant) {
+  if (!participant) return null;
+  if (participant.type === "leagueRank") return confirmedRankTeam(state, participant.leagueId, participant.rank);
+  if (participant.type === "fixtureOutcome") return outcomeTeam(index, state, participant.fixtureId, participant.outcome);
+  return null;
+}
+
+/**
+ * 確定した順位・結果を、後の対戦の枠に入れる（next を書き換える）。prev は操作の前の状態。
+ * - 本部が差し替えた枠（fs.teams と fs.autoTeams が違う）は変えない。
+ * - 開始した対戦は変えない。
+ * - 入っていたチームが変わるときは、そのチームのオーダーを無効にして対戦の履歴に残す。
+ * 警告は、操作で入るはずのチームが変わった枠だけに出す（同じ警告をくり返さない）。
+ */
+function advanceSlots(index, prev, next, now) {
+  const changes = [];
+  const warnings = [];
+  const voidedOrders = [];
+  const name = id => (id ? index.teams.get(id)?.name ?? id : "未確定");
+  for (const f of index.fixtures.values()) {
+    list(f.participants).forEach((p, side) => {
+      if (!p || (p.type !== "leagueRank" && p.type !== "fixtureOutcome")) return;
+      const fs = fixtureState(next, f.id);
+      const cur = (fs.teams && fs.teams[side]) || null;
+      const auto = (fs.autoTeams && fs.autoTeams[side]) || null;
+      const want = resolveSlot(index, next, p);
+      if (want === cur) return;
+      const changed = want !== resolveSlot(index, prev, p);
+      const label = fixtureLabel(f);
+      const slot = participantLabel(index, p);
+      if (cur !== auto) {
+        if (changed) warnings.push(`「${label}」の「${slot}」は本部が差し替えた枠なので、${name(want)}にはしません（今は${name(cur)}）。`);
+        return;
+      }
+      if (fs.progress !== PROGRESS.notStarted) {
+        if (changed) warnings.push(`「${label}」は${PROGRESS_LABEL[fs.progress]}なので、「${slot}」を${name(want)}にはしません（今は${name(cur)}）。`);
+        return;
+      }
+      const nfs = { ...fs };
+      const teams = { ...(nfs.teams || {}) };
+      const autos = { ...(nfs.autoTeams || {}) };
+      if (want) {
+        teams[side] = want;
+        autos[side] = want;
+      } else {
+        delete teams[side];
+        delete autos[side];
+      }
+      if (Object.keys(teams).length) nfs.teams = teams;
+      else delete nfs.teams;
+      if (Object.keys(autos).length) nfs.autoTeams = autos;
+      else delete nfs.autoTeams;
+      if (cur) {
+        const order = orderOf(next, f.id, cur);
+        const entry = { at: now, side, from: cur, fromLabel: name(cur), to: want, reason: "順位・結果から自動で変更", auto: true };
+        let text = `「${label}」の「${slot}」が${name(cur)}から${name(want)}に変わります。`;
+        if (order) {
+          entry.voidedOrder = order;
+          delete next.orders[f.id][cur];
+          if (!Object.keys(next.orders[f.id]).length) delete next.orders[f.id];
+          voidedOrders.push({ fixtureId: f.id, teamId: cur });
+          text += `${name(cur)}のオーダー（${ORDER_STATUS_LABEL[order.status]}）は無効になり、内容は履歴に残ります。`;
+        }
+        nfs.teamHistory = [...list(nfs.teamHistory), entry];
+        warnings.push(text);
+      }
+      next.fixtures[f.id] = nfs;
+      changes.push({ fixtureId: f.id, side, from: cur, to: want });
+    });
+  }
+  return { changes, warnings, voidedOrders };
+}
+
+/** 確定した順位と今の順位を比べる。{ confirmed（確定の内容 or null）, stale（確定のあとに順位が変わった） } */
+export function rankConfirmation(index, state, leagueId, standings) {
+  const confirmed = (state.rankConfirmed && state.rankConfirmed[leagueId]) || null;
+  if (!confirmed) return { confirmed: null, stale: false, positions: [], all: false };
+  const s = standings || leagueStandings(index, state, leagueId);
+  const positions = [...new Set(Object.values(confirmed.ranks))].sort((a, b) => a - b);
+  // 確定した順位ごとに、今の順位表でも同じチームか
+  const stale = positions.some(r => {
+    const now = teamsAtRank(s, r);
+    const was = Object.keys(confirmed.ranks).filter(t => confirmed.ranks[t] === r);
+    return !now || now.length !== was.length || !now.every(t => was.includes(t));
+  });
+  const all = s.teams.every(t => confirmed.ranks[t] !== undefined);
+  return { confirmed, stale, positions, all };
+}
+
+/** 今の順位表でその順位にいるチーム（いない、または同率で決まっていなければ null） */
+function teamsAtRank(s, rank) {
+  const teams = s.teams.filter(t => s.rows.get(t).rank === rank);
+  if (!teams.length || teams.some(t => s.rows.get(t).tie)) return null;
+  return teams;
+}
+
+/**
+ * 順位の確定・確定の取り消し（本部）。op: { leagueId, confirm: true | false, positions?: [順位…] }
+ * - positions は確定する順位（例：[1]）。前に確定した順位も含めて送る（入っていない順位は確定を外す）。省くと全部の順位。
+ * - 全対戦が終わっていなくても確定できる（結果のない対戦があれば警告）。
+ * - 選んだ順位に同率で決まらないチームがあれば確定できない（先に「順位を決める」で決める）。
+ * - 確定すると「Aリーグ1位」などの枠にチームが入る。取り消すと、自動で入れたチームを外す。
+ */
+export function applyRankConfirm(index, state, op, now, options = {}) {
+  const leagueId = String(op.leagueId || "");
+  const league = index.leagues.get(leagueId);
+  if (!league) return { ok: false, errors: ["リーグが見つかりません。"], warnings: [] };
+  const before = (state.rankConfirmed && state.rankConfirmed[leagueId]) || null;
+  const next = clone(state);
+  if (!next.rankConfirmed) next.rankConfirmed = {};
+  const warnings = [];
+  let detail;
+  if (op.confirm === false) {
+    if (!before) return { ok: false, errors: [`${league.name}の順位は確定していません。`], warnings: [] };
+    delete next.rankConfirmed[leagueId];
+    detail = { leagueId, confirm: false, before };
+  } else {
+    const s = leagueStandings(index, state, leagueId);
+    if (!s.total) return { ok: false, errors: [`${league.name}には対戦がありません。`], warnings: [] };
+    const available = [...new Set(s.teams.map(t => s.rows.get(t).rank))].sort((a, b) => a - b);
+    const positions = op.positions === undefined ? available : [...new Set(list(op.positions).map(Number))].sort((a, b) => a - b);
+    if (!positions.length) return { ok: false, errors: ["確定する順位を選んでください。"], warnings: [] };
+    const ranks = {};
+    const tied = [];
+    for (const r of positions) {
+      if (!available.includes(r)) return { ok: false, errors: [`${league.name}に${r}位のチームはいません。`], warnings: [] };
+      const teams = teamsAtRank(s, r);
+      if (!teams) tied.push(r);
+      else for (const t of teams) ranks[t] = r;
+    }
+    if (tied.length) {
+      const names = s.teams.filter(t => tied.includes(s.rows.get(t).rank)).map(t => index.teams.get(t)?.name ?? t);
+      return { ok: false, errors: [`${tied.map(r => `${r}位`).join("・")}は同率で順位が決まらないチームがあります（${names.join("・")}）。先に「順位を決める」で決めてください。`], warnings: [] };
+    }
+    const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(t => a[t] === b[t]);
+    if (before && same(before.ranks, ranks)) {
+      return { ok: false, errors: [`${league.name}はこの順位ですでに確定しています。`], warnings: [] };
+    }
+    const missing = s.fixtures.filter(f => !fixtureState(state, f.id).result);
+    if (missing.length) {
+      const running = missing.filter(f => fixtureState(state, f.id).progress === PROGRESS.inProgress).length;
+      const which = positions.length < available.length ? `${positions.map(r => `${r}位`).join("・")}を` : "順位を";
+      warnings.push(`結果が入っていない対戦が${missing.length}件あります${running ? `（うち進行中${running}件）` : ""}。今の結果で${which}確定します。`);
+    }
+    next.rankConfirmed[leagueId] = { ranks, at: now, played: s.played, total: s.total };
+    detail = { leagueId, confirm: true, ranks, before };
+  }
+  if (!Object.keys(next.rankConfirmed).length) delete next.rankConfirmed;
+  const adv = advanceSlots(index, state, next, now);
+  warnings.push(...adv.warnings);
+  if (warnings.length && !options.force) return { ok: false, needsConfirm: true, errors: [], warnings };
+  if (adv.changes.length) detail.changes = adv.changes;
+  if (warnings.length) detail.warnings = warnings;
+  return { ok: true, state: commit(next, "rankConfirm", [...new Set(adv.changes.map(c => c.fixtureId))], detail, now), warnings, changes: adv.changes, voidedOrders: adv.voidedOrders };
+}
+
 export const PUBLIC_OP_TYPES = ["orderSubmit"];
 
 /** 操作の種類（端末からGASへ送る操作。docs/13） */
@@ -1609,6 +1819,7 @@ export const OP_TYPES = [
   "resultClear",
   "resultSettings",
   "rankSet",
+  "rankConfirm",
 ];
 
 /**
@@ -1651,11 +1862,13 @@ export function applyOp(index, state, op, now, options = {}) {
     case "resultSet":
       return applyResultSet(index, state, op, now, options);
     case "resultClear":
-      return applyResultClear(index, state, op, now);
+      return applyResultClear(index, state, op, now, options);
     case "resultSettings":
       return applyResultSettings(index, state, op, now);
     case "rankSet":
       return applyRankSet(index, state, op, now);
+    case "rankConfirm":
+      return applyRankConfirm(index, state, op, now, options);
     default:
       return { ok: false, errors: ["不明な操作です。"], warnings: [] };
   }

@@ -38,7 +38,7 @@ export function createTeamsUi(ctx) {
       history.appendChild(el("p", "hint", "この対戦の差し替えの履歴"));
       const ul = el("ul", "msg-list");
       for (const h of fs.teamHistory) {
-        const to = index.teams.get(h.to)?.name ?? h.to;
+        const to = h.to ? index.teams.get(h.to)?.name ?? h.to : "空き";
         ul.appendChild(el("li", null, `${ctx.clockText(h.at)} ${h.fromLabel} → ${to}${h.reason ? `（${h.reason}）` : ""}`));
       }
       history.appendChild(ul);

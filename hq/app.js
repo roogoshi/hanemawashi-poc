@@ -57,6 +57,7 @@ const OP_LABEL = {
   resultClear: "結果の取り消し",
   resultSettings: "結果の設定",
   rankSet: "順位の判断",
+  rankConfirm: "順位の確定",
 };
 
 const $ = id => document.getElementById(id);
@@ -359,6 +360,14 @@ function renderLegend() {
     span.prepend(mark);
     box.appendChild(span);
   }
+  // 結果を入れた対戦の印（スコアは出さない。docs/11）。終了前はオレンジ、終了後は灰色
+  for (const [cls, label] of [["result-done early", "結果入力済み（終了前）"], ["result-done", "結果入力済み"]]) {
+    const span = el("span", "legend-ic", label);
+    const mark = el("span", cls);
+    mark.appendChild(icon("check"));
+    span.prepend(mark);
+    box.appendChild(span);
+  }
   // 変更したときだけ表に出る印は後ろに置く（docs/11）
   const movedLegend = el("span", "legend-ic", "編集済み");
   movedLegend.prepend(icon("history"));
@@ -439,9 +448,14 @@ function renderFixture(f, fs, p) {
   parts.slice(0, 2).forEach((part, i) => {
     const side = el("div", "side" + (part.type === "team" ? "" : " tbd"));
     side.appendChild(orderUi.dotFor(f.id, part.type === "team" ? part.teamId : null));
-    side.appendChild(el("span", "name", participantLabel(index, part)));
+    const nameEl = el("span", "name", participantLabel(index, part));
+    // 順位・結果から入ったチームは、元の枠（「Aリーグ 1位」など）を吹き出しで出す
+    if (fs.autoTeams && fs.autoTeams[i] && fs.autoTeams[i] === part.teamId) nameEl.title = participantLabel(index, (f.participants || [])[i]);
+    side.appendChild(nameEl);
     // 差し替えた枠には控えめな印（docs/07）。元のチームと理由は吹き出しで見られる
-    const replaced = fs.teams && fs.teams[i] ? [...(fs.teamHistory || [])].reverse().find(h => h.side === i) : null;
+    // 順位・結果から自動で入れたチーム（fs.autoTeams と同じ）は差し替えではない
+    const manual = fs.teams && fs.teams[i] && fs.teams[i] !== (fs.autoTeams && fs.autoTeams[i]);
+    const replaced = manual ? [...(fs.teamHistory || [])].reverse().find(h => h.side === i && !h.auto) : null;
     if (replaced) {
       const mark = el("span", "replaced");
       mark.appendChild(icon("swapTeam"));
@@ -471,10 +485,17 @@ function renderFixture(f, fs, p) {
     moved.title = `編集済み（元の予定：${base ? `${index.courts.get(base.courtId)?.name ?? base.courtId}コート ${formatMinute(base.startMinute)}` : "未配置"}）`;
     icons.appendChild(moved);
   }
-  // 結果（docs/04）：入れたら「2－1」（左のチームから見たマッチの数）、終了して未入力なら押せる「結果未入力」
+  // 結果（docs/11）：スコアは出さず、入れたことだけチェックで出す。終了前に入れたものはオレンジ、終了したら灰色。
+  // 終了して未入力なら押せる「結果未入力」
   const score = resultsUi.scoreText(f.id);
   if (score) {
-    icons.appendChild(el("span", "result-score", score));
+    const early = fs.progress !== PROGRESS.finished;
+    const done = el("span", "result-done" + (early ? " early" : ""));
+    done.appendChild(icon("check"));
+    const label = early ? `結果入力済み・まだ${PROGRESS_LABEL[fs.progress]}（${score}）` : `結果入力済み（${score}）`;
+    done.title = label;
+    done.setAttribute("aria-label", label);
+    icons.appendChild(done);
   } else if (fs.progress === PROGRESS.finished) {
     const rm = el("button", "result-missing");
     rm.type = "button";
@@ -531,7 +552,9 @@ function renderLog() {
   const ol = $("log");
   ol.replaceChildren();
   for (const entry of state.log.slice(-80).reverse()) {
-    const names = (entry.ids || []).map(id => fixtureLabel(index.fixtures.get(id))).join("、");
+    // 結果・順位の確定で枠が変わった対戦は、あとに「枠の変更」としてまとめて出す
+    const shown = entry.op === "rankConfirm" ? [] : entry.op === "resultSet" || entry.op === "resultClear" ? (entry.ids || []).slice(0, 1) : entry.ids || [];
+    const names = shown.map(id => fixtureLabel(index.fixtures.get(id))).join("、");
     let text = `${clockText(entry.at)} ${OP_LABEL[entry.op] || entry.op}：${names}`;
     if (entry.op === "move" && entry.detail) {
       const c = id => index.courts.get(id)?.name ?? id;
@@ -564,6 +587,20 @@ function renderLog() {
       const order = r ? entry.detail.teams.slice().sort((a, b) => r[a] - r[b]) : [];
       const chain = order.map((t, i) => (i ? (r[t] === r[order[i - 1]] ? " ＝ " : " → ") : "") + name(t)).join("");
       text += `${league ? `${index.divisions.get(league.divisionId)?.name ?? ""}${league.name}` : ""}（${r ? chain : "取り消し"}）`;
+    }
+    if (entry.op === "rankConfirm" && entry.detail) {
+      const league = index.leagues.get(entry.detail.leagueId);
+      const name = t => index.teams.get(t)?.name ?? t;
+      const r = entry.detail.ranks;
+      // 一部の順位だけ確定することもあるので、順位の番号をつけて並べる（例：1位 A、2位 B）
+      const order = r ? Object.keys(r).sort((a, b) => r[a] - r[b]) : [];
+      const chain = order.map(t => `${r[t]}位 ${name(t)}`).join("、");
+      text += `${league ? `${index.divisions.get(league.divisionId)?.name ?? ""}${league.name}` : ""}（${entry.detail.confirm === false ? "取り消し" : chain}）`;
+    }
+    // 順位・結果から後の対戦の枠が変わった
+    if (entry.detail && Array.isArray(entry.detail.changes) && entry.detail.changes.length) {
+      const name = t => (t ? index.teams.get(t)?.name ?? t : "空き");
+      text += `　枠の変更：${entry.detail.changes.map(c => `${fixtureLabel(index.fixtures.get(c.fixtureId))} ${name(c.from)}→${name(c.to)}`).join("、")}`;
     }
     if (entry.op === "playerSet" && entry.detail) {
       const after = entry.detail.after || playerOf(index, state, entry.detail.playerId) || {};
@@ -762,7 +799,7 @@ function runEditAction(act) {
  * 共有のときは、ほかの端末の操作で判定が変わることがある（GASの判定を正とする）。
  * errorBox を渡すと、誤りをダイアログの中に出す。
  */
-async function runOp(op, { title, success, errorBox, ask } = {}) {
+async function runOp(op, { title, success, errorBox, ask, okLabel } = {}) {
   if (busy || !index) return false;
   const showErrors = errors => {
     if (errorBox) errorBox.replaceChildren(...errors.map(msg => el("li", null, msg)));
@@ -775,11 +812,11 @@ async function runOp(op, { title, success, errorBox, ask } = {}) {
     return false;
   }
   if (!local.ok) {
-    if (!(await confirmWarnings(title, [...(ask || []), ...local.warnings]))) return false;
+    if (!(await confirmWarnings(title, [...(ask || []), ...local.warnings], okLabel))) return false;
     force = true;
   } else if (ask) {
     // 削除など、警告がなくても確かめてから行う操作
-    if (!(await confirmWarnings(title, ask))) return false;
+    if (!(await confirmWarnings(title, ask, okLabel))) return false;
   }
   setBusy(true);
   try {

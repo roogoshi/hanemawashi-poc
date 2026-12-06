@@ -127,14 +127,20 @@
         <div class="rs-head">
           <h2 id="rs-league-name"></h2>
           <span id="rs-league-state" class="rs-league-state"></span>
+          <span id="rs-confirm" class="rs-confirm"></span>
         </div>
         <div class="rs-table-wrap"><table id="rs-table" class="rs-table"></table></div>
+        <div id="rs-legend" class="legend rs-legend"></div>
         <div id="rs-ties"></div>
         <p id="rs-criteria" class="hint"></p>
-        <p class="hint">○・●は行のチームから見た勝ち負け、数字は取ったマッチ数です。欄を押すと結果を入れられます。</p>
+      </section>
+      <section class="panel" id="rs-finals-box" hidden>
+        <h2 id="rs-finals-name"></h2>
+        <div id="rs-finals" class="rs-bracket"></div>
+        <p class="hint">左の対戦の勝者が右の対戦に進みます。「Aリーグ 1位」などの枠には、リーグの順位を確定するとチーム名が入ります。</p>
       </section>
       <section class="panel" id="rs-others-box">
-        <h2>リーグ戦以外の対戦</h2>
+        <h2>そのほかの対戦（オープン戦など）</h2>
         <ul id="rs-others" class="order-list"></ul>
       </section>
     </section>
@@ -200,7 +206,7 @@
       <label>コート <select id="move-court"></select></label>
       <label>開始時刻 <select id="move-time"></select></label>
       <ul id="move-errors" class="msg-list error"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">変更する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
       </div>
@@ -217,7 +223,7 @@
       <p class="hint">差し替えると、前のチームのオーダーは無効になります（内容は履歴に残ります）。開始前の対戦だけ差し替えられます。</p>
       <div id="td-history"></div>
       <ul id="td-errors" class="msg-list error"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">差し替える</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
       </div>
@@ -242,7 +248,7 @@
         <p class="hint pd-help">年齢は空欄でもかまいません。</p>
       </div>
       <ul id="pd-errors" class="msg-list error"></ul>
-      <div class="row pd-actions">
+      <div class="row dlg-actions pd-actions">
         <button type="submit" value="ok" class="btn-primary">保存する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
         <!-- 削除はオーダーの選択肢から外すだけ。提出済みのオーダーと履歴の名前は残り、取り消せる -->
@@ -258,7 +264,7 @@
       <ul id="shift-list" class="msg-list"></ul>
       <label>ずらす時間 <select id="shift-delta"></select></label>
       <ul id="shift-errors" class="msg-list error"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">変更する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
       </div>
@@ -281,7 +287,7 @@
         <button type="button" id="conn-test" class="btn-outline">接続を確かめる</button>
       </div>
       <p id="conn-result" class="conn-result" role="status"></p>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">保存して読み込み直す</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
         <button type="button" id="conn-backup" class="btn-text conn-backup" title="大会データと進行状態をファイルに保存します（通信できないときの備え）">控えを保存</button>
@@ -297,7 +303,7 @@
       <div id="od-sides" class="od-sides"></div>
       <div id="od-override" class="od-override"></div>
       <ul id="od-errors" class="msg-list error"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="button" id="od-close" class="btn-outline btn-icon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>閉じる</button>
       </div>
     </div>
@@ -328,7 +334,7 @@
       <label id="os-deadline-min-box">予定開始の <span class="os-inline"><input type="number" id="os-deadline-min" min="0" max="600" inputmode="numeric"> 分前まで</span></label>
       <label id="os-deadline-time-box">時刻 <input type="time" id="os-deadline-time"></label>
       <ul id="os-errors" class="msg-list error"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">保存する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
       </div>
@@ -345,10 +351,10 @@
         <span id="rd-total" class="rd-total"></span>
         <span id="rd-team-1" class="rd-team"></span>
       </div>
-      <p class="hint">ルール：<span id="rd-rules"></span>。点数は左のチーム－右のチームの順に入れます。</p>
+      <p class="hint">ルール：<span id="rd-rules"></span>。</p>
       <div id="rd-matches" class="rd-matches"></div>
       <ul id="rd-errors" class="msg-list error"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">保存する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
         <button type="button" id="rd-clear" class="btn-text danger-text pd-side">結果を取り消す</button>
@@ -365,8 +371,25 @@
       <div id="rank-rows" class="rank-rows"></div>
       <p class="hint">同じ順位も選べます（例：1位・1位・3位）。</p>
       <ul id="rank-errors" class="msg-list error"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">決める</button>
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 順位の確定：決まった順位だけを選んで確定する（docs/11） -->
+  <dialog id="rc-dialog">
+    <form method="dialog" id="rc-form">
+      <h2>順位を確定</h2>
+      <p id="rc-sub" class="hint"></p>
+      <p>決まった順位を選んでください。</p>
+      <div id="rc-rows" class="rc-rows"></div>
+      <p id="rc-tie-hint" class="hint" hidden></p>
+      <p class="hint">選んだ順位のチームが、決勝などの「Aリーグ 1位」の枠に入ります。選ばなかった順位は「－」のままです。</p>
+      <ul id="rc-errors" class="msg-list error"></ul>
+      <div class="row dlg-actions">
+        <button type="submit" value="ok" class="btn-primary">次へ</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
       </div>
     </form>
@@ -385,11 +408,14 @@
       <label>1ゲームの点数 <span class="os-inline"><input type="number" id="rs-points" min="1" max="99" inputmode="numeric"> 点</span></label>
       <label>打ち切りの点数 <span class="os-inline"><input type="number" id="rs-cap" min="1" max="99" inputmode="numeric"> 点</span></label>
       <p class="hint">打ち切りの点数を1ゲームの点数と同じにすると、デュースなしになります。</p>
+      <h3 class="os-h">勝敗が決まったら残りのダブルスを行わない</h3>
+      <div id="rs-stop-list" class="rs-stop-list"></div>
+      <p class="hint">選んだ段階では、チームの勝敗が決まった後のダブルスを結果の入力で自動で「未実施」にします。行ったときは「通常」に戻して点数を入れられます。</p>
       <h3 class="os-h">順位の基準（上から順に比べる）</h3>
       <div id="rs-criteria-list" class="rs-criteria-list"></div>
       <p class="hint">すべての基準で同じときは、2チームなら直接対戦、3チーム以上なら同率どうしで数え直し、それでも決まらなければ本部が決めます。</p>
       <ul id="rs-errors" class="msg-list error"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">保存する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
       </div>
@@ -400,7 +426,7 @@
     <form method="dialog">
       <h2 id="confirm-title">確認</h2>
       <ul id="confirm-list" class="msg-list warn"></ul>
-      <div class="row">
+      <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary" id="confirm-ok">このまま実行</button>
         <button type="submit" value="cancel" class="btn-outline">やめる</button>
       </div>

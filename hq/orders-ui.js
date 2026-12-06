@@ -108,7 +108,7 @@ export function createOrderUi(ctx) {
     for (const h of fs.teamHistory || []) {
       if (!h.voidedOrder) continue;
       const name = index.teams.get(h.from)?.name ?? h.from;
-      sides.appendChild(el("p", "hint od-voided", `差し替えで無効：${name}のオーダー（${ORDER_STATUS_LABEL[h.voidedOrder.status]}${h.voidedOrder.pairs ? `：${h.voidedOrder.pairs.map(pair => pair.map(playerName).join("・")).join("／")}` : ""}）`));
+      sides.appendChild(el("p", "hint od-voided", `${h.auto ? "順位・結果の変更で無効" : "差し替えで無効"}：${name}のオーダー（${ORDER_STATUS_LABEL[h.voidedOrder.status]}${h.voidedOrder.pairs ? `：${h.voidedOrder.pairs.map(pair => pair.map(playerName).join("・")).join("／")}` : ""}）`));
     }
     renderMatchOverride(f);
   }
@@ -188,7 +188,8 @@ export function createOrderUi(ctx) {
       rules.replaceChildren(...r.rules.map(t => el("li", null, t)));
     };
     showRules();
-    const buttons = el("div", "od-buttons");
+    // 保存は右端（ツール全体でそろえる。docs/11）
+    const buttons = el("div", "od-buttons save-end");
     buttons.appendChild(button("保存", "btn-primary", async () => {
       const team = index.teams.get(teamId);
       const ok = await ctx.runOp(
@@ -249,7 +250,7 @@ export function createOrderUi(ctx) {
       const editor = matchListEditor(editingMatches);
       box.appendChild(el("p", "hint", "この対戦だけの試合の決め方です。提出済みのオーダーは変わりません。"));
       box.appendChild(editor.node);
-      const buttons = el("div", "od-buttons");
+      const buttons = el("div", "od-buttons save-end");
       buttons.appendChild(button("保存", "btn-primary", () => saveOverride(editor.value(), `「${fixtureLabel(f)}」の試合の決め方を保存しました。`)));
       if (own) {
         buttons.appendChild(button("基本に戻す", "btn-text", () => saveOverride(null, `「${fixtureLabel(f)}」の試合の決め方を基本に戻しました。`)));

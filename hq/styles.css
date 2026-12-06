@@ -70,6 +70,7 @@ main { padding: 16px; }
 .msg-list { margin: 6px 0; padding-left: 1.2em; font-size: .9rem; }
 .msg-list.error { color: var(--danger); }
 .msg-list.warn { color: var(--amber); }
+.msg-list li:empty { list-style: none; height: 8px; }
 .danger { margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); }
 input[type="file"] { font: inherit; padding: 8px; border-radius: var(--radius-btn); background: var(--bg); width: 100%; max-width: 480px; }
 
@@ -156,7 +157,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 進み具合の件数は凡例と分けて右寄せ（折り返したときも右に寄る） */
 .legend .legend-count { margin-left: auto; padding-left: 16px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fx .result-missing { color: var(--amber); display: inline-flex; align-items: center; gap: 2px; font-weight: var(--w-medium); }
-.order-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #a1a1aa; flex: none; }
+/* オーダーの丸は8px（ユーザー指示、2026-12-06。元は10px） */
+.order-dot { width: 8px; height: 8px; border-radius: 50%; border: 2px solid #a1a1aa; flex: none; }
 .order-dot.done { background: var(--success); border-color: var(--success); }
 /* 紙受領（中身は未入力）：緑の輪だけ */
 .order-dot.paper { border: 3px solid var(--success); background: transparent; }
@@ -265,6 +267,11 @@ body.is-busy .actionbar { cursor: progress; }
 .od-pairs { margin: 0; padding-left: 1.3em; display: grid; gap: 3px; font-size: .92rem; }
 .od-match { color: var(--muted); margin-right: .6em; font-size: .86rem; }
 .od-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* ダイアログのボタンの並び（ツール全体でそろえる。docs/11）：決める・保存などの主ボタンを右端、その左に「やめる」。
+   取り消し・削除・控えなどの脇のボタンは左端。HTMLの順番は「主ボタンが先」のまま（Enterで主ボタンが押されるように）、
+   見た目だけ右から並べる */
+.dlg-actions, .od-buttons.save-end { flex-direction: row-reverse; justify-content: flex-start; align-items: center; }
+.dlg-actions .pd-side, .dlg-actions .conn-backup { margin-left: 0; margin-right: auto; }
 .od-editor { display: grid; gap: 8px; }
 .od-edit-row { display: grid; grid-template-columns: 9em 1fr 1fr; gap: 6px; align-items: center; }
 .od-edit-row select, .match-row input, .match-row select, .os-inline input, .os-dialog select, .os-dialog input[type="time"] {
@@ -436,8 +443,11 @@ dialog label.pd-field { margin-top: 0; }
 /* ---------------------------------------------------------------------------
    結果（docs/07）
    --------------------------------------------------------------------------- */
-/* タイムテーブルの結果：入れたら「2－1」、未入力は押せる印 */
-.fx .result-score { color: var(--ink-2); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; font-size: .78rem; }
+/* タイムテーブルの結果：入れたらチェック（終了前はオレンジ、終了後は灰。docs/11）。未入力は押せる印 */
+.result-done { display: inline-flex; align-items: center; gap: 2px; color: #8e8e96; font-weight: var(--w-medium); }
+.result-done .ic { stroke-width: 3; }
+/* 終了前に入れたもの：オレンジのチェック。終了すると灰色のチェックになる */
+.result-done.early { color: #ea580c; }
 .fx button.result-missing { font: inherit; font-weight: var(--w-medium); color: var(--amber); background: none; border: 0; border-radius: 6px; padding: 2px 4px; margin: -2px -4px; cursor: pointer; }
 .fx button.result-missing:hover { background: #fdf3e7; }
 
@@ -452,8 +462,43 @@ dialog label.pd-field { margin-top: 0; }
 .rs-league:hover { border-color: #a5e8f3; }
 .rs-league[aria-pressed="true"] { background: var(--accent-soft); border-color: #a5e8f3; color: var(--accent-ink); font-weight: var(--w-medium); }
 .rs-league .pl-division-dot { width: 10px; height: 10px; }
-.rs-league-state { font-size: .84rem; color: var(--amber); }
+.rs-league-state { font-size: .84rem; color: var(--muted); }
 .rs-league-state.done { color: var(--success); }
+.rs-league-state.stale { color: var(--amber); }
+.rs-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+/* 星取表の凡例：欄の見本（数字の位置・色は表と同じ） */
+.rs-legend { margin: 10px 0 0; }
+.rs-legend-cell { display: inline-flex; align-items: center; justify-content: center; color: var(--ink-2); white-space: nowrap; }
+.rs-legend-cell.running { width: 18px; height: 14px; background: var(--state-run); color: var(--state-run-ink); }
+.rs-legend-cell .ic { width: 10px; height: 10px; }
+.rs-rank.none { color: var(--muted); font-weight: 400; }
+/* トーナメント：勝者の枠でつながる順に左から列。札はタイムテーブルと同じ状態の色 */
+.rs-bracket { position: relative; display: flex; gap: 40px; overflow-x: auto; padding: 2px 2px 6px; }
+.rs-lines { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
+.rs-line { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; }
+.rs-line.won { stroke: var(--accent); stroke-width: 3; }
+.rs-round, .rs-bk { position: relative; }
+.rs-round { flex: none; display: flex; flex-direction: column; justify-content: space-around; gap: 12px; }
+.rs-bk {
+  display: grid; gap: 2px; width: 240px; padding: 8px 12px; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+}
+.rs-bk:hover:not(:disabled) { border-color: var(--accent); }
+.rs-bk:disabled { cursor: default; opacity: 1; }
+.rs-bk.inProgress { background: var(--state-run); }
+.rs-bk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 2px; font-size: .74rem; color: var(--muted); }
+.rs-bk-title { font-weight: var(--w-medium); color: var(--ink-2); }
+.rs-bk-when { white-space: nowrap; display: inline-flex; align-items: center; gap: 2px; }
+.rs-bk-when.running { color: var(--state-run-ink); font-weight: var(--w-medium); }
+.rs-bk-when .ic { width: 10px; height: 10px; }
+.rs-bk-side { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line-soft); }
+.rs-bk-team { display: grid; min-width: 0; }
+.rs-bk-name { color: var(--ink-2); overflow-wrap: anywhere; }
+.rs-bk-tbd { color: var(--muted); }
+.rs-bk-src { font-size: .68rem; color: var(--muted); }
+.rs-bk-score { flex: none; min-width: 1em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rs-bk-side.win .rs-bk-name, .rs-bk-side.win .rs-bk-score { color: var(--ink); font-weight: var(--w-medium); }
+.rs-bk-side.lose .rs-bk-name { color: var(--muted); }
 /* 横だけスクロールにする（縦のスクロールバーが出ないように） */
 .rs-table-wrap { overflow-x: auto; overflow-y: hidden; }
 .rs-table { border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; min-width: 100%; }
@@ -462,20 +507,29 @@ dialog label.pd-field { margin-top: 0; }
 .rs-team { text-align: left !important; font-weight: var(--w-medium); padding: 0 10px !important; white-space: nowrap; }
 .rs-no { display: inline-block; min-width: 1.6em; color: var(--muted); font-weight: 400; font-size: .78rem; }
 .rs-vs { min-width: 64px; }
+/* 横の見出しのチーム名：2行まで、はみ出す分は「…」 */
+.rs-table thead th.rs-vs-h { width: 88px; max-width: 88px; padding: 4px 6px; vertical-align: middle; }
+.rs-vs-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; color: var(--ink-2); font-size: .74rem; word-break: break-all; }
 .rs-vs.self { background: repeating-linear-gradient(135deg, var(--bg) 0 6px, var(--line-soft) 6px 12px); }
 .rs-vs-btn {
   width: 100%; height: 100%; min-height: 44px; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  display: inline-flex; align-items: center; justify-content: center; padding: 3px 4px; position: relative;
 }
 .rs-vs-btn:hover { background: var(--accent-soft); }
-.rs-vs-btn.lose { color: var(--muted); }
-.rs-vs-btn.missing { color: var(--amber); font-size: .78rem; font-weight: var(--w-medium); }
-.rs-vs-btn.empty { color: var(--muted); font-size: .78rem; }
+/* 試合番号は欄の左上に小さく薄く */
+.rs-fno { position: absolute; top: 2px; left: 4px; font-size: .66rem; color: var(--muted); line-height: 1.2; white-space: nowrap; }
+.rs-main { display: inline-flex; align-items: center; gap: 4px; line-height: 1.3; white-space: nowrap; }
+.rs-vs-btn.lose .rs-main { color: var(--muted); }
+.rs-vs-btn.missing .rs-main { color: var(--amber); font-size: .78rem; font-weight: var(--w-medium); }
+.rs-vs-btn.empty .rs-main { color: var(--muted); font-size: .78rem; }
+/* 進行中はタイムテーブルと同じ淡い青と青い文字 */
+.rs-vs.inProgress { background: var(--state-run); }
+.rs-vs-btn.running .rs-main { color: var(--state-run-ink); font-size: .78rem; font-weight: var(--w-medium); }
+.rs-vs-btn.running .rs-main .ic { width: 10px; height: 10px; }
 .rs-mark { font-size: .95rem; }
 .rs-num { padding: 0 8px !important; white-space: nowrap; }
 .rs-rank { font-weight: var(--w-medium); font-size: 1rem; min-width: 56px; }
 .rs-rank.tie { color: var(--amber); }
-.rs-manual { display: block; font-size: .66rem; font-weight: 400; color: var(--accent-ink); }
 .rs-tie { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: #fdf3e7; color: var(--amber); font-size: .88rem; }
 .rs-tie.decided { background: var(--bg); color: var(--ink-2); }
 .rs-stale { color: var(--muted); font-size: .8rem; }
@@ -493,7 +547,14 @@ dialog label.pd-field { margin-top: 0; }
 dialog .rd-match-head select { display: inline-block; width: auto; margin-top: 0; min-height: 36px; background: var(--surface); }
 .rd-match-score { margin-left: auto; font-size: .84rem; color: var(--accent-ink); }
 .rd-match-body { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; margin-top: 8px; }
-.rd-pair { font-size: .92rem; color: var(--ink-2); text-align: center; overflow-wrap: anywhere; padding: 4px; border-radius: 8px; }
+/* 状態のラベル（タイムテーブルの状態の色にそろえる） */
+.rd-state { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 999px; font-size: .78rem; font-weight: var(--w-medium); border: 1px solid var(--line); background: #fff; color: var(--ink-2); }
+.rd-state.inProgress { background: var(--state-run); border-color: #c6dbfb; color: var(--state-run-ink); }
+.rd-state.finished { background: #ececef; border-color: #ececef; color: var(--ink-2); }
+/* ペアの選手は1人1行で縦に積む */
+.rd-pair { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .92rem; color: var(--ink-2); text-align: center; overflow-wrap: anywhere; padding: 6px 4px; border-radius: 8px; }
+.rd-player { line-height: 1.35; }
+.rd-player.none { color: var(--muted); }
 .rd-pair.won { background: var(--accent-soft); color: var(--accent-ink); font-weight: var(--w-medium); }
 .rd-games { display: grid; gap: 6px; }
 .rd-game { display: flex; align-items: center; gap: 6px; }
@@ -511,5 +572,14 @@ dialog .rd-match-head select { display: inline-block; width: auto; margin-top: 0
 .rank-rows { display: grid; gap: 8px; margin-top: 8px; }
 dialog label.rank-row, dialog label.rs-criterion { display: grid; grid-template-columns: minmax(0, 1fr) 8em; align-items: center; gap: 10px; margin-top: 0; font-weight: 400; }
 dialog .rank-row select, dialog .rs-criterion select { margin-top: 0; }
+.rs-stop-list { display: grid; gap: 6px; }
+.rc-rows { display: grid; gap: 8px; margin-top: 8px; }
+dialog label.rc-row { display: grid !important; grid-template-columns: auto 3em minmax(0, 1fr) auto; font-weight: 400; }
+.rc-rank { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rc-row.tied { color: var(--muted); }
+.rc-note { font-size: .82rem; }
+#rc-tie-hint[hidden] { display: none; }
+.rd-stop-note { margin: 6px 0 0; font-size: .82rem; color: var(--muted); }
+.rd-stop-note[hidden] { display: none; }
 .rs-criteria-list { display: grid; gap: 8px; }
 dialog label.rs-criterion { grid-template-columns: 4em minmax(0, 1fr); }
