@@ -328,6 +328,10 @@ body.is-busy .actionbar { cursor: progress; }
 .drawer-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent-ink); font-weight: var(--w-medium); }
 .drawer-nav a[aria-current="page"] .ic { color: var(--accent-ink); }
 .drawer-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 入口ページへのリンク：線で区切り、ほかの項目より小さく薄く */
+.drawer-nav a.drawer-home { margin-top: 10px; min-height: 40px; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; padding-top: 4px; font-size: .88rem; color: var(--muted); }
+.drawer-nav a.drawer-home + a.drawer-home { margin-top: 0; border-top: 0; padding-top: 0; border-radius: 10px; }
+.drawer-nav a.drawer-home .ic { width: 18px; height: 18px; color: var(--faint, #a1a1aa); }
 
 /* ヘッダーの今の画面の名前（大会名の上に小さく） */
 .title-box { flex: 1 1 12em; min-width: 0; display: grid; }
@@ -583,3 +587,13 @@ dialog label.rc-row { display: grid !important; grid-template-columns: auto 3em 
 .rd-stop-note[hidden] { display: none; }
 .rs-criteria-list { display: grid; gap: 8px; }
 dialog label.rs-criterion { grid-template-columns: 4em minmax(0, 1fr); }
+
+/* 大会設定：項目名と中身の2列（狭い画面では縦に積む） */
+.st-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 4px 0 8px; }
+.st-list dt { color: var(--muted); font-size: .9rem; }
+.st-list dd { margin: 0; }
+#st-order-state:empty { display: none; }
+@media (max-width: 560px) {
+  .st-list { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .st-list dd { margin-bottom: 6px; }
+}

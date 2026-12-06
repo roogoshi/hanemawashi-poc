@@ -63,7 +63,6 @@ export function createResultsUi(ctx) {
   $("rd-clear").addEventListener("click", clearResult);
   $("rank-form").addEventListener("submit", submitRank);
   $("rc-form").addEventListener("submit", submitConfirm);
-  $("rs-open").addEventListener("click", openSettings);
   $("rs-form").addEventListener("submit", submitSettings);
 
   // -------------------------------------------------------------------------
@@ -954,5 +953,5 @@ export function createResultsUi(ctx) {
     if (ok) $("rs-dialog").close();
   }
 
-  return { render, open, scoreText, canEnter };
+  return { render, open, openSettings, scoreText, canEnter };
 }

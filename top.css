@@ -1,0 +1,57 @@
+/* 入口ページ（docs/11）。テーマ：Soft Apple Minimal（docs/11）。色・太さは本部・参加者の画面と同じ */
+:root {
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --ink: #33333a;
+  --muted: #71717a;
+  --faint: #a1a1aa;
+  --line: #e5e5ea;
+  --accent: #06b6d4;
+  --accent-soft: #e3f8fc;
+  --accent-ink: #0e7490;
+  --radius-card: 14px;
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, .04), 0 4px 16px rgba(0, 0, 0, .04);
+  --w-medium: 500;
+  --font: "DM Sans", "Zen Kaku Gothic New", system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  --font-logo: "Zen Maru Gothic", "Zen Kaku Gothic New", sans-serif;
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+main { width: 100%; max-width: 560px; margin: 0 auto; padding: 48px 16px 24px; flex: 1; }
+.logo { margin: 0 0 4px; font-family: var(--font-logo); font-weight: 700; font-size: 2rem; letter-spacing: .04em; text-align: center; }
+.lead { margin: 0 0 32px; color: var(--muted); font-size: .9rem; text-align: center; }
+.entries { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.entry {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) 20px; align-items: center; gap: 16px;
+  padding: 20px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft); color: inherit; text-decoration: none;
+  transition: border-color .15s, background-color .15s;
+}
+.entry:hover { border-color: var(--accent); }
+.entry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.entry:active { background: var(--accent-soft); }
+.entry-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-ink); }
+.entry-main { display: grid; gap: 4px; }
+.entry-title { font-size: 1.1rem; font-weight: var(--w-medium); }
+.entry-sub { color: var(--muted); font-size: .85rem; }
+.entry-go { color: var(--faint); }
+.ic { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.entry-go .ic { width: 20px; height: 20px; }
+.group-label { margin: 28px 0 10px; color: var(--muted); font-size: .8rem; }
+.note { margin: 12px 0 0; color: var(--muted); font-size: .8rem; line-height: 1.6; }
+.site-footer { display: flex; justify-content: center; align-items: baseline; gap: 10px; padding: 20px 16px 28px; color: var(--muted); font-size: .8rem; }
+.footer-logo { font-family: var(--font-logo); font-weight: 700; letter-spacing: .02em; }
+.footer-credit { font-size: .72rem; color: var(--faint); }
+@media (prefers-reduced-motion: reduce) { .entry { transition: none; } }
+
+/* 本部のボタンは参加者と別の色にする */
+.group-label + .entries {
+  --accent: #3b6fd8;
+  --accent-soft: #e3eefd;
+  --accent-ink: #3b6fd8;
+}

@@ -30,11 +30,10 @@
         <span id="today" class="today" aria-label="今日の日付"></span>
         <span id="clock" class="clock" aria-label="現在時刻"></span>
       </span>
-      <button type="button" id="open-import" class="btn-outline">JSON読込</button>
     </div>
   </header>
 
-  <!-- 左のメニュー（docs/11）。アドレスの # で覚える（hq/#results、hq/#players） -->
+  <!-- 左のメニュー（docs/11）。アドレスの # で覚える（hq/#results、hq/#players、hq/#settings） -->
   <dialog id="nav-drawer" class="drawer" aria-label="本部の画面">
     <nav class="drawer-nav" id="drawer-nav" tabindex="-1">
       <div class="drawer-head">
@@ -52,30 +51,70 @@
       <a href="#players" data-view="players">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 3.5a4 4 0 0 1 0 7"/><path d="M19 14a7 7 0 0 1 3 6"/></svg>選手
       </a>
+      <a href="#settings" data-view="settings">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9"/><path d="M17 6h3"/><path d="M15 4v4"/><path d="M4 12h3"/><path d="M11 12h9"/><path d="M9 10v4"/><path d="M4 18h11"/><path d="M19 18h1"/><path d="M17 16v4"/></svg>大会設定
+      </a>
+      <!-- 入口ページ（Pagesのルート）。画面の切り替えとは役割が違うので、線で区切って控えめに置く -->
+      <a href="../" class="drawer-home">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></svg>入口ページ
+      </a>
+      <!-- 取込プレビューは手元の開発サーバーだけにある（Pagesには置かない）。手元で開いたときだけ出す（app.js） -->
+      <a href="../import-preview/" class="drawer-home" id="nav-import-preview" hidden>
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 14l2 2 4-4"/></svg>取込プレビュー
+      </a>
     </nav>
   </dialog>
 
   <main>
-    <section id="import-panel" class="panel" hidden>
-      <h2>当日運用JSONの読み込み</h2>
-      <p class="hint" id="import-note">シミュレーターが書き出した当日運用用JSONを選びます。ファイルはこの端末の中だけで読み込み、外部へ送信しません。</p>
-      <input type="file" id="json-file" accept="application/json,.json">
-      <div id="import-result" hidden>
-        <p id="import-summary"></p>
-        <ul id="import-errors" class="msg-list error"></ul>
-        <details id="import-warnings-box">
-          <summary id="import-warnings-title"></summary>
-          <ul id="import-warnings" class="msg-list"></ul>
-        </details>
-        <div class="row">
-          <button type="button" id="do-import" class="btn-primary">この内容で取り込む</button>
-          <button type="button" id="cancel-import" class="btn-outline">やめる</button>
+    <section id="empty" class="panel" hidden>
+      <h2>大会データがありません</h2>
+      <p>下の「大会データの読み込み」で、当日運用JSONを読み込んでください。</p>
+    </section>
+
+    <!-- 大会設定（docs/11 2026-12-06）：大会の概要、オーダーの設定、結果の設定、大会データの読み込み。大会データがないときは読み込みだけ出す -->
+    <section id="settings-view" hidden>
+      <section class="panel" id="st-summary-box">
+        <h2>大会の概要</h2>
+        <dl id="st-summary" class="st-list"></dl>
+        <p class="hint">大会名・日付・部・リーグ・コート・チームは、ここでは直せません。シミュレーターで直して、JSONを読み込み直してください（読み込んだJSONと食い違わないようにするため）。</p>
+      </section>
+      <section class="panel" id="st-order-box">
+        <div class="rs-head">
+          <h2>オーダーの設定</h2>
+          <button type="button" id="st-order-open" class="btn-outline btn-small">設定を変える</button>
         </div>
-      </div>
-      <div id="danger-zone" class="danger" hidden>
-        <p>この端末に保存している大会データ（進行状態を含む）を削除します。</p>
-        <button type="button" id="clear-data" class="btn-danger">この端末の大会データを削除</button>
-      </div>
+        <p id="st-order-state" class="hint"></p>
+        <dl id="st-order" class="st-list"></dl>
+      </section>
+      <section class="panel" id="st-result-box">
+        <div class="rs-head">
+          <h2>結果の設定</h2>
+          <button type="button" id="st-result-open" class="btn-outline btn-small">設定を変える</button>
+        </div>
+        <p class="hint">1マッチのルール、勝敗が決まったあとのダブルス、順位の決め方です。</p>
+        <dl id="st-result" class="st-list"></dl>
+      </section>
+      <section id="import-panel" class="panel">
+        <h2>大会データの読み込み</h2>
+        <p class="hint" id="import-note">シミュレーターが書き出した当日運用JSONを選びます。ファイルはこの端末の中だけで読み込み、外部へ送信しません。</p>
+        <input type="file" id="json-file" accept="application/json,.json">
+        <div id="import-result" hidden>
+          <p id="import-summary"></p>
+          <ul id="import-errors" class="msg-list error"></ul>
+          <details id="import-warnings-box">
+            <summary id="import-warnings-title"></summary>
+            <ul id="import-warnings" class="msg-list"></ul>
+          </details>
+          <div class="row">
+            <button type="button" id="do-import" class="btn-primary">この内容で取り込む</button>
+            <button type="button" id="cancel-import" class="btn-outline">やめる</button>
+          </div>
+        </div>
+        <div id="danger-zone" class="danger" hidden>
+          <p>この端末に保存している大会データ（進行状態を含む）を削除します。</p>
+          <button type="button" id="clear-data" class="btn-danger">この端末の大会データを削除</button>
+        </div>
+      </section>
     </section>
 
     <section id="board" hidden>
@@ -102,7 +141,6 @@
         <summary>オーダーの状況 <span id="order-count" class="order-count"></span></summary>
         <div class="order-tools">
           <label class="order-check"><input type="checkbox" id="order-show-all"> 提出済み・開始後も表示</label>
-          <button type="button" id="order-open-settings" class="btn-outline">オーダーの設定</button>
         </div>
         <ul id="order-list" class="order-list"></ul>
       </details>
@@ -115,10 +153,7 @@
     <!-- 結果（docs/07）：結果未入力の一覧、リーグの順位表、リーグ戦以外の対戦 -->
     <section id="results-view" hidden>
       <section class="panel">
-        <div class="rs-head">
-          <h2>結果未入力 <span id="rs-missing-count" class="order-count"></span></h2>
-          <button type="button" id="rs-open" class="btn-outline btn-small">結果の設定</button>
-        </div>
+        <h2>結果未入力 <span id="rs-missing-count" class="order-count"></span></h2>
         <p id="rs-missing-empty" class="hint">終了して結果がまだの対戦はありません。</p>
         <ul id="rs-missing" class="order-list"></ul>
       </section>
@@ -154,10 +189,6 @@
       <div id="pl-teams" class="pl-teams"></div>
     </section>
 
-    <section id="empty" class="panel" hidden>
-      <h2>大会データがありません</h2>
-      <p>右上の「JSON読込」から当日運用JSONを読み込んでください。</p>
-    </section>
   </main>
 
   <footer class="site-footer">

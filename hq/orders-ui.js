@@ -38,7 +38,6 @@ export function createOrderUi(ctx) {
     editingTeam = null;
     editingMatches = null;
   });
-  $("order-open-settings").addEventListener("click", openSettings);
   $("order-show-all").addEventListener("change", renderPanel);
   $("order-list").addEventListener("click", event => {
     const btn = event.target.closest("[data-id]");

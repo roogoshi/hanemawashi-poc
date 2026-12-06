@@ -31,6 +31,7 @@ import { createPlayersUi } from "./players-ui.js";
 import { createTeamsUi } from "./teams-ui.js";
 import { createPrintUi, printIconName } from "./print-ui.js";
 import { createResultsUi } from "./results-ui.js";
+import { createSettingsUi } from "./settings-ui.js";
 import { GasError, callGas, createStore, loadSettings, saveSettings } from "./store.js";
 
 const SCHEMA_URL = "../interop/operations-export-v1.schema.json";
@@ -81,6 +82,7 @@ let playersUi = null;
 let teamsUi = null;
 let printUi = null;
 let resultsUi = null;
+let settingsUi = null;
 // 表示中のタブ（timetable / results / players）。アドレスの # で覚える
 let view = "timetable";
 // 表の行は20分ごとに線を引くが、位置は5分単位で計算する（1試合15分などの大会でも正しい位置と高さにする）
@@ -125,6 +127,12 @@ async function boot() {
     },
   });
   resultsUi = createResultsUi({ ...shared, formatMinute, toast });
+  settingsUi = createSettingsUi({
+    ...shared,
+    formatMinute,
+    openOrderSettings: () => orderUi.openSettings(),
+    openResultSettings: () => resultsUi.openSettings(),
+  });
   window.addEventListener("hashchange", showView);
   bindNav();
   tickClock();
@@ -183,26 +191,36 @@ function setData(data, nextState) {
   showView();
 }
 
+/** 大会データがないとき：大会設定のうち「大会データの読み込み」だけを出す */
 function showEmpty() {
   $("board").hidden = true;
   $("players-view").hidden = true;
   $("results-view").hidden = true;
+  $("settings-view").hidden = false;
   $("nav-open").hidden = true;
   $("view-name").textContent = "";
-  $("actionbar").hidden = false;
+  $("actionbar").hidden = true;
   $("empty").hidden = false;
-  updateActions();
+  reserveBarSpace();
+  settingsUi.render();
+  prepareImport();
 }
 
 const VIEW_NAME = {
   timetable: "タイムテーブル",
   results: "結果",
   players: "選手",
+  settings: "大会設定",
+};
+const VIEW_HASH = {
+  "#results": "results",
+  "#players": "players",
+  "#settings": "settings",
 };
 
-/** アドレスの # に合わせて画面を切り替える（#results：結果、#players：選手、ほか：タイムテーブル） */
+/** アドレスの # に合わせて画面を切り替える（#results：結果、#players：選手、#settings：大会設定、ほか：タイムテーブル） */
 function showView() {
-  view = location.hash === "#players" ? "players" : location.hash === "#results" ? "results" : "timetable";
+  view = VIEW_HASH[location.hash] || "timetable";
   for (const link of document.querySelectorAll("#nav-drawer [data-view]")) {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -215,6 +233,8 @@ function showView() {
   $("board").hidden = view !== "timetable";
   $("players-view").hidden = view !== "players";
   $("results-view").hidden = view !== "results";
+  $("settings-view").hidden = view !== "settings";
+  if (view === "settings") prepareImport();
   // 操作バーはタイムテーブルの対戦を操作するもの。結果・選手のタブでは出さない
   $("actionbar").hidden = view !== "timetable";
   reserveBarSpace();
@@ -224,6 +244,8 @@ function showView() {
 /** 左のメニュー：ボタンで開き、項目・外側・Esc・×で閉じる */
 function bindNav() {
   const drawer = $("nav-drawer");
+  // 取込プレビューは手元の開発サーバーだけにあるので、手元で開いたときだけメニューに出す
+  $("nav-import-preview").hidden = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   $("nav-open").addEventListener("click", () => {
     closeEditMenu();
     drawer.showModal();
@@ -254,6 +276,10 @@ function render() {
   }
   if (view === "results") {
     resultsUi.render();
+    return;
+  }
+  if (view === "settings") {
+    settingsUi.render();
     return;
   }
   computeGridRange();
@@ -1040,7 +1066,7 @@ async function doImport() {
     const saved = await store.saveImport(data, next);
     pendingImport = null;
     selected.clear();
-    $("import-panel").hidden = true;
+    $("import-result").hidden = true;
     $("json-file").value = "";
     setData(data, saved.state);
     toast(store.kind === "gas" ? "取り込みました（共有先に保存）。" : "取り込みました。");
@@ -1051,6 +1077,15 @@ async function doImport() {
   }
 }
 
+/** 大会データの読み込みの欄を、今の保存先に合わせる（大会設定のタブを開いたとき） */
+function prepareImport() {
+  // 共有のデータは画面から消さない（消すときは GAS の resetAllData を承認のうえ使う。docs/13）
+  $("danger-zone").hidden = !index || store.kind === "gas";
+  $("import-note").textContent = store.kind === "gas"
+    ? "シミュレーターが書き出した当日運用JSONを選びます。取り込むと、共有先（GAS）に保存され、合言葉を入れたほかの端末にも表示されます。"
+    : "シミュレーターが書き出した当日運用JSONを選びます。ファイルはこの端末の中だけで読み込み、外部へ送信しません。";
+}
+
 async function clearData() {
   if (!index) return;
   const name = index.data.tournament.name;
@@ -1059,7 +1094,7 @@ async function clearData() {
   index = null;
   state = null;
   selected.clear();
-  $("import-panel").hidden = true;
+  $("import-result").hidden = true;
   $("event-name").textContent = "本部 タイムテーブル";
   showEmpty();
   toast("削除しました。");
@@ -1160,15 +1195,6 @@ function bindEvents() {
   $("unscheduled-list").addEventListener("click", event => {
     const btn = event.target.closest(".unsched-item");
     if (btn) onBlockActivate(btn.dataset.id, event);
-  });
-  $("open-import").addEventListener("click", () => {
-    const panel = $("import-panel");
-    panel.hidden = !panel.hidden;
-    // 共有のデータは画面から消さない（消すときは GAS の resetAllData を承認のうえ使う。docs/13）
-    $("danger-zone").hidden = !index || store.kind === "gas";
-    $("import-note").textContent = store.kind === "gas"
-      ? "シミュレーターが書き出した当日運用用JSONを選びます。取り込むと、共有先（GAS）に保存され、合言葉を入れたほかの端末にも表示されます。"
-      : "シミュレーターが書き出した当日運用用JSONを選びます。ファイルはこの端末の中だけで読み込み、外部へ送信しません。";
   });
   $("json-file").addEventListener("change", onFileChosen);
   $("do-import").addEventListener("click", doImport);

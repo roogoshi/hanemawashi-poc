@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "IMPACT 当日運用用JSON（v1案）",
+  "title": "IMPACT 当日運用JSON（v1案）",
   "type": "object",
   "properties": {
     "schemaVersion": {
