@@ -395,6 +395,8 @@ body.is-busy .actionbar { cursor: progress; }
 .pl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .pl-name { margin: 0; font-size: 1rem; font-weight: var(--w-medium); }
 .pl-tag { font-size: .8rem; color: var(--muted); }
+.pl-id { margin-left: auto; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pl-id-value { user-select: all; }
 .pl-list { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; }
 .pl-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
 .pl-row:first-child { border-top: 0; }

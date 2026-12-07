@@ -228,7 +228,7 @@ dialog h2 { margin: 0 0 4px; font-size: 1.08rem; font-weight: var(--w-medium); }
 .order-when { margin: 4px 2px 0; color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
 
 /* 男・女の札（淡い色＋文字） */
-.badges { display: inline-flex; gap: 6px; flex: none; }
+.badges { display: inline-flex; gap: 6px; margin-left: auto; flex: none; }
 .badge { display: inline-flex; align-items: center; justify-content: center; min-width: 1.9em; height: 1.6em; padding: 0 .5em; border-radius: 999px; font-size: .86rem; line-height: 1; white-space: nowrap; }
 .badge.male { background: #e3eefd; color: #2f5fb3; }
 .badge.female { background: #fde8ec; color: #b23a55; }

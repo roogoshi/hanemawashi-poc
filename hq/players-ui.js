@@ -92,6 +92,10 @@ export function createPlayersUi(ctx) {
     const head = el("div", "pl-head");
     head.appendChild(el("h3", "pl-name", team.name));
     head.appendChild(el("span", "pl-tag", teamTag(index, team)));
+    // チームID：オーダー画面の …/order/?team=ID に使う（docs/11）
+    const id = el("span", "pl-id", "ID ");
+    id.appendChild(el("span", "pl-id-value", team.id)); // クリックでIDだけを選べる
+    head.appendChild(id);
     card.appendChild(head);
     const ul = el("ul", "pl-list");
     for (const p of members) {
