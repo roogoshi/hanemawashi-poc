@@ -1,4 +1,4 @@
-// 大会設定のタブ（hq/#settings。docs/11 2026-12-06）
+// 大会設定のタブ（hq/#settings。docs/11）
 // 1. 大会の概要（見るだけ）、2. オーダーの設定、3. 結果の設定（1マッチのルール・打ち切り・順位の決め方）、4. 大会データの読み込み
 // 設定の中身の画面（ダイアログ）は orders-ui.js・results-ui.js のものを開く。ここは入口と今の設定の要約だけ。
 import {
@@ -7,7 +7,9 @@ import {
   matchLabel,
   orderSettingsOf,
   resultSettingsOf,
+  sortedDivisionIds,
 } from "./model.js";
+import { el } from "./ui.js";
 
 const $ = id => document.getElementById(id);
 
@@ -18,7 +20,7 @@ const STOP_GROUPS = [
 ];
 
 export function createSettingsUi(ctx) {
-  const { el, formatMinute } = ctx;
+  const { formatMinute } = ctx;
   $("st-order-open").addEventListener("click", () => ctx.openOrderSettings());
   $("st-result-open").addEventListener("click", () => ctx.openResultSettings());
 
@@ -39,7 +41,7 @@ export function createSettingsUi(ctx) {
     const rows = [
       ["大会名", t.name],
       ["日付", dateText(t.eventDate)],
-      ["部", [...index.divisions.values()].map(d => d.name).join("・")],
+      ["部", sortedDivisionIds(index).map(id => index.divisions.get(id).name).join("・")],
       ["リーグ", `${index.leagues.size}`],
       ["コート数", `${index.data.courts.length}面`],
       ["チーム数", `${index.data.teams.length}`],

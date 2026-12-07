@@ -63,6 +63,12 @@ export function divisionColor(index, divisionId) {
   return DIVISION_COLORS[(i < 0 ? 0 : i) % DIVISION_COLORS.length];
 }
 
+/** 部のIDを部の名前の昇順で（数字は数として比べる：1部→2部→10部）。画面で部を並べるときに使う */
+export function sortedDivisionIds(index) {
+  const name = id => index.divisions.get(id)?.name || "";
+  return [...index.divisionOrder].sort((a, b) => name(a).localeCompare(name(b), "ja", { numeric: true }));
+}
+
 /** チームの部とリーグ（「1部 Aリーグ」）。リーグはJSONの配置枠から引く */
 export function teamTag(index, team) {
   if (!team) return "";
@@ -1202,6 +1208,32 @@ export const RANK_CRITERIA = {
   pointRate: "取得ポイント率",
 };
 
+/**
+ * 順位の基準の計算式（結果の設定に出す。teamStats の数え方と合わせる）。
+ * 数えるのは、同じリーグの結果が入った対戦だけ
+ */
+export const RANK_CRITERIA_FORMULA = {
+  teamWins: "勝った対戦の数",
+  teamDiff: "勝った対戦の数 − 負けた対戦の数",
+  teamRate: "勝った対戦の数 ÷ 結果が入った対戦の数（引き分けも分母に入る）",
+  matchesWon: "取ったマッチの数",
+  matchDiff: "取ったマッチの数 − 取られたマッチの数",
+  matchRate: "取ったマッチの数 ÷（取ったマッチ＋取られたマッチ）",
+  gamesWon: "取ったゲームの数",
+  gameDiff: "取ったゲームの数 − 取られたゲームの数",
+  gameRate: "取ったゲームの数 ÷（取ったゲーム＋取られたゲーム）",
+  pointDiff: "取った点 − 取られた点",
+  pointRate: "取った点 ÷（取った点＋取られた点）",
+};
+
+/** 計算式に共通する数え方（結果の設定に出す） */
+export const RANK_COUNTING_NOTE = [
+  "マッチ：不戦勝・途中棄権は勝った側の1マッチに数え、未実施は数えません。",
+  "ゲーム：不戦勝はゲームなし。途中棄権は終わったゲームだけ数え、途中のゲームは数えません。",
+  "点：入れた点数をすべて足します（途中棄権の途中のゲームの点も入ります）。",
+  "分母が0のとき（まだ結果がないなど）は0として比べます。",
+];
+
 /** 結果の設定の初期値（12/13大会：3ゲーム・15点・21点で打ち切り。順位は勝利数→マッチ率→ゲーム率→ポイント率。docs/11） */
 export function defaultResultSettings() {
   return {
@@ -1356,7 +1388,7 @@ function normalizeResultMatches(raw, count, rules, errors) {
     if ((status === MATCH_STATUS.walkover || status === MATCH_STATUS.notPlayed) && games.length) {
       errors.push(`${where}は${MATCH_STATUS_LABEL[status]}なので、点数は入れません。`);
     }
-    if (status === MATCH_STATUS.played && !games.length) errors.push(`${where}の点数を入れてください。`);
+    if (status === MATCH_STATUS.played && !games.length) errors.push(`${where}の点数を入れてください。試合を行わなかった場合は「未実施」に変更してください。`);
     const out = { status, games: ok ? games.map(g => [g[0], g[1]]) : [] };
     if (status === MATCH_STATUS.retired || status === MATCH_STATUS.walkover) {
       if (m.winner !== 0 && m.winner !== 1) errors.push(`${where}の勝ったペアを選んでください。`);
@@ -1499,8 +1531,11 @@ function compareStats(a, b, criteria) {
 /**
  * 同率のチームの並べ方（docs/07・docs/11）：2チームは直接対戦、3チーム以上は同率のチームどうしで数え直す。
  * 返り値は順位の順の組の配列。1チームの組は順位が決まったもの、2チーム以上の組は決まらなかったもの（本部が決める）。
+ * reasons には、順位が決まったチームの決め手を入れる（表に小さく出す）：
+ * 基準のキー（1つ目の基準より後で差がついたとき）・"headToHead"（直接対戦）・"subgroup"（同率どうしで数え直し）。
+ * 1つ目の基準で差がついたチームは入れない。
  */
-function rankGroups(index, state, teamIds, fixtures, criteria, order) {
+function rankGroups(index, state, teamIds, fixtures, criteria, order, reasons = new Map(), nested = false) {
   const stats = teamStats(index, state, teamIds, fixtures);
   const sorted = teamIds.slice().sort((a, b) => compareStats(stats.get(a), stats.get(b), criteria) || order.indexOf(a) - order.indexOf(b));
   const groups = [];
@@ -1509,13 +1544,26 @@ function rankGroups(index, state, teamIds, fixtures, criteria, order) {
     if (last && !compareStats(stats.get(last[0]), stats.get(t), criteria)) last.push(t);
     else groups.push([t]);
   }
+  // 隣の組と、どの基準で初めて差がついたか（0 なら1つ目の基準）
+  const splitAt = (x, y) => criteria.findIndex(c => compareValue(stats.get(x).value[c], stats.get(y).value[c]));
   const out = [];
-  for (const g of groups) {
-    if (g.length === 1) out.push(g);
-    else if (g.length === 2) out.push(...headToHead(index, state, g, fixtures, order));
-    else if (g.length < teamIds.length) out.push(...rankGroups(index, state, g, fixtures, criteria, order));
-    else out.push(g);
-  }
+  groups.forEach((g, i) => {
+    if (g.length === 1) {
+      const near = [groups[i - 1], groups[i + 1]].filter(Boolean).map(n => splitAt(g[0], n[0]));
+      const at = near.length ? Math.max(...near) : -1;
+      if (nested) reasons.set(g[0], "subgroup");
+      else if (at > 0) reasons.set(g[0], criteria[at]);
+      out.push(g);
+    } else if (g.length === 2) {
+      const pair = headToHead(index, state, g, fixtures, order);
+      if (pair.length === 2) g.forEach(t => reasons.set(t, "headToHead"));
+      out.push(...pair);
+    } else if (g.length < teamIds.length) {
+      out.push(...rankGroups(index, state, g, fixtures, criteria, order, reasons, true));
+    } else {
+      out.push(g);
+    }
+  });
   return out;
 }
 
@@ -1535,8 +1583,9 @@ function teamSetKey(teamIds) {
 
 /**
  * リーグの順位表。
- * { teams（配置の順）, rows: Map(teamId → { stats, rank, tie, manual }), unresolved: [[teamId…]…], played, total, complete }
- * rank は競技順位方式（同順位があれば次は飛ぶ：1,2,2,4）。tie は本部の判断が要る同率、manual は本部が決めた順位
+ * { teams（配置の順）, rows: Map(teamId → { stats, rank, tie, manual, reason }), unresolved: [[teamId…]…], played, total, complete }
+ * rank は競技順位方式（同順位があれば次は飛ぶ：1,2,2,4）。tie は本部の判断が要る同率、manual は本部が決めた順位。
+ * reason は順位の決め手（基準のキー・"headToHead"・"subgroup"・"manual"。1つ目の基準で決まったときは null）
  */
 export function leagueStandings(index, state, leagueId) {
   const teams = leagueTeams(index, leagueId);
@@ -1546,7 +1595,8 @@ export function leagueStandings(index, state, leagueId) {
   const decisions = (state.rankDecisions && state.rankDecisions[leagueId]) || {};
   const groups = [];
   const unresolved = [];
-  for (const g of rankGroups(index, state, teams, fixtures, criteria, teams)) {
+  const reasons = new Map();
+  for (const g of rankGroups(index, state, teams, fixtures, criteria, teams, reasons)) {
     if (g.length === 1) {
       groups.push({ teams: g });
       continue;
@@ -1569,7 +1619,10 @@ export function leagueStandings(index, state, leagueId) {
   const rows = new Map();
   let place = 1;
   for (const g of groups) {
-    for (const t of g.teams) rows.set(t, { stats: stats.get(t), rank: place, tie: Boolean(g.tie), manual: Boolean(g.manual) });
+    for (const t of g.teams) {
+      const reason = g.manual ? "manual" : g.teams.length === 1 ? reasons.get(t) || null : null;
+      rows.set(t, { stats: stats.get(t), rank: place, tie: Boolean(g.tie), manual: Boolean(g.manual), reason });
+    }
     place += g.teams.length;
   }
   const decided = fixtures.filter(f => fixtureState(state, f.id).result).length;

@@ -40,6 +40,7 @@ let payload = null; // { version, tournamentId, importedAt, data, state, loadedA
 let index = null;
 let teamId = null;
 let activeTab = "fixtures";
+let rosterAll = false; // 選手一覧で、ほかの部も出しているか（チームを選び直すと戻す）
 let editing = null; // { fixtureId, matches }
 let pending = null; // 届いたか分からない送信 { key, pairsJson, requestId, at }
 let sending = false;
@@ -54,6 +55,11 @@ function boot() {
   $("team-search").addEventListener("input", renderTeamList);
   $("tab-fixtures").addEventListener("click", () => switchTab("fixtures"));
   $("tab-players").addEventListener("click", () => switchTab("players"));
+  $("tab-roster").addEventListener("click", () => switchTab("roster"));
+  $("roster-more").addEventListener("click", () => {
+    rosterAll = true;
+    renderRoster();
+  });
   $("order-cancel").addEventListener("click", () => $("order-dialog").close());
   $("order-back").addEventListener("click", () => showOrderStep("edit"));
   $("order-next").addEventListener("click", toConfirm);
@@ -103,7 +109,7 @@ async function load({ quiet = false } = {}) {
     setPayload(next);
     writeJson(KEY_PUBLIC, next);
     $("load-error").hidden = true;
-    route();
+    refreshView();
   } catch (error) {
     if (payload) {
       toast(`${error.message}\n${timeText(payload.loadedAt)}時点の内容を表示しています。`, true);
@@ -143,6 +149,20 @@ function route() {
   }
 }
 
+/**
+ * 読み込み直したあとの表示。今の画面（チームを選ぶ画面・チームの画面）のまま描き直す。
+ * まだどちらも出していなければ route() で決める。
+ */
+function refreshView() {
+  if (!$("team-select").hidden) {
+    showTeamSelect();
+  } else if (!$("team-view").hidden && teamId && index.teams.has(teamId)) {
+    showTeamView();
+  } else {
+    route();
+  }
+}
+
 function teamKey() {
   return `${KEY_PREFIX}:team:${payload.tournamentId}`;
 }
@@ -154,16 +174,38 @@ function showTeamSelect() {
   $("team-view").hidden = true;
   $("team-bar").hidden = true;
   $("team-select").hidden = false;
-  const select = $("division-filter");
-  const current = select.value;
-  select.replaceChildren(new Option("すべて", ""));
-  for (const d of index.data.divisions || []) select.appendChild(new Option(d.name, d.id));
-  select.value = [...select.options].some(o => o.value === current) ? current : "";
+  // 部の絞り込み：「すべて」と部ごとのラジオボタン（部の色の点付き）。選んでいた部は残す
+  const box = $("division-filter");
+  const current = divisionValue();
+  const choices = [
+    { id: "", name: "すべて" },
+    ...(index.data.divisions || []),
+  ];
+  box.replaceChildren();
+  for (const d of choices) {
+    const label = el("label", "div-chip" + (d.id ? "" : " all"));
+    const input = el("input");
+    input.type = "radio";
+    input.name = "division-filter";
+    input.value = d.id;
+    input.checked = d.id === current;
+    label.appendChild(input);
+    if (d.id) label.style.setProperty("--div-color", divisionColor(index, d.id));
+    label.appendChild(el("span", null, d.name));
+    box.appendChild(label);
+  }
+  if (!box.querySelector("input:checked")) box.querySelector("input").checked = true;
   renderTeamList();
 }
 
+/** 部の絞り込みで選んでいる部（「すべて」は ""） */
+function divisionValue() {
+  const checked = $("division-filter").querySelector("input:checked");
+  return checked ? checked.value : "";
+}
+
 function renderTeamList() {
-  const division = $("division-filter").value;
+  const division = divisionValue();
   const query = $("team-search").value.trim().toLowerCase();
   const teams = (index.data.teams || []).filter(t => (!division || t.divisionId === division) && (!query || t.name.toLowerCase().includes(query)));
   const list = $("team-list");
@@ -173,9 +215,11 @@ function renderTeamList() {
     const btn = el("button", "team-item");
     btn.type = "button";
     btn.appendChild(el("span", null, t.name));
+    btn.style.setProperty("--div-color", divisionColor(index, t.divisionId));
     btn.appendChild(el("span", "tag", teamTag(t)));
     btn.addEventListener("click", () => {
       teamId = t.id;
+      rosterAll = false;
       localStorage.setItem(teamKey(), teamId);
       showTeamView();
       window.scrollTo(0, 0);
@@ -210,12 +254,13 @@ function showTeamView() {
 
 function switchTab(tab) {
   activeTab = tab;
-  for (const name of ["fixtures", "players"]) {
+  for (const name of ["fixtures", "players", "roster"]) {
     $(`tab-${name}`).setAttribute("aria-selected", String(name === tab));
     $(`panel-${name}`).hidden = name !== tab;
   }
   if (tab === "fixtures") renderFixtures();
-  else renderPlayers();
+  else if (tab === "players") renderPlayers();
+  else renderRoster();
 }
 
 function teamFixtures() {
@@ -230,8 +275,8 @@ function teamFixtures() {
 }
 
 /**
- * これから出すもの（未提出・開始前）を上に、提出済み・開始済みのものを下にまとめる。
- * 上は予定の時刻順、下は新しいもの（予定の遅いもの）が上（docs/11）。
+ * これから出すもの（未提出・開始前）を上に予定の時刻順、
+ * 提出済み・開始済みのものを下に新しい順でまとめる（docs/11）。
  */
 function renderFixtures() {
   const list = $("fixture-list");
@@ -261,7 +306,10 @@ function renderFixture(f, p) {
   const fs = fixtureState(payload.state, f.id);
   const li = el("li", `fixture ${fs.progress}`);
   const head = el("div", "fixture-head");
-  head.appendChild(el("span", "fixture-title", fixtureTitle(f)));
+  // 試合の名前の頭に部の色の●（色だけに頼らず、名前にも部が入っている）
+  const title = el("span", "fixture-title", fixtureTitle(f));
+  title.style.setProperty("--div-color", divisionColor(index, f.divisionId));
+  head.appendChild(title);
   if (fs.progress !== PROGRESS.notStarted) head.appendChild(el("span", "fixture-state", PROGRESS_LABEL[fs.progress]));
   li.appendChild(head);
 
@@ -269,7 +317,8 @@ function renderFixture(f, p) {
   if (p) {
     when.appendChild(document.createTextNode(whenText(p)));
     const est = estimatedStart(index, payload.state, f.id, ESTIMATE_MIN_OFFSET_PUBLIC);
-    if (est) when.appendChild(el("span", "estimate", `見込み ${minuteText(est.startMinute)}ごろ`));
+    // 遅れはオレンジ、早まりは水色（docs/11）
+    if (est) when.appendChild(el("span", est.offsetMinutes < 0 ? "estimate early" : "estimate", `見込み ${minuteText(est.startMinute)}ごろ`));
   } else {
     when.textContent = "時刻・コートは本部が決めます";
   }
@@ -295,8 +344,7 @@ function renderOrderBox(f, fs) {
       delete copies[key];
       writeCopies(copies);
     }
-    // 開始後は本部が把握している前提で、締め切りのような言い方はしない。
-    // 出せるときはボタンだけ、出せないときはボタンを出さず理由だけ（docs/11）
+    // 出せるときはボタンだけ、出せないときは理由だけ。開始後は締め切りのような言い方をしない（docs/11）
     if (fs.progress !== PROGRESS.notStarted) {
       status.appendChild(el("span", "label", "オーダーの記録はありません"));
       return box;
@@ -359,6 +407,59 @@ function renderPlayers() {
     li.appendChild(genderBadges(p));
     list.appendChild(li);
   }
+}
+
+/** 名前の昇順（「2部」と「10部」も数の順に並ぶよう、数字は数として比べる） */
+const byName = (a, b) => String(a).localeCompare(String(b), "ja", { numeric: true });
+
+/**
+ * 選手一覧：自チームの部を先に、チームごとに選手を並べる（1段に2チーム、名前の昇順）。
+ * 「ほかの部も見る」でほかの部を下に足す。年齢は出さない（参加者向けのデータにもない）。
+ */
+function renderRoster() {
+  const own = index.teams.get(teamId);
+  const divisionName = id => index.divisions.get(id)?.name || "";
+  const divisions = (index.data.divisions || []).map(d => d.id).sort((a, b) => byName(divisionName(a), divisionName(b)));
+  const ownDivision = own ? own.divisionId : null;
+  const shown = rosterAll ? [ownDivision, ...divisions.filter(d => d !== ownDivision)] : [ownDivision];
+  const wrap = $("roster");
+  wrap.replaceChildren();
+  for (const divisionId of shown) {
+    const teams = (index.data.teams || []).filter(t => t.divisionId === divisionId).sort((a, b) => byName(a.name, b.name));
+    if (!teams.length) continue;
+    const section = el("section", "roster-division");
+    const title = el("h2", "section-title roster-title", index.divisions.get(divisionId)?.name || "");
+    title.style.setProperty("--div-color", divisionColor(index, divisionId));
+    section.appendChild(title);
+    const grid = el("div", "roster-grid");
+    for (const t of teams) grid.appendChild(rosterCard(t));
+    section.appendChild(grid);
+    wrap.appendChild(section);
+  }
+  const others = divisions.some(d => d !== ownDivision && (index.data.teams || []).some(t => t.divisionId === d));
+  $("roster-more").hidden = rosterAll || !others;
+}
+
+function rosterCard(team) {
+  const card = el("div", "roster-card" + (team.id === teamId ? " own" : ""));
+  card.style.setProperty("--div-color", divisionColor(index, team.divisionId));
+  const head = el("div", "roster-team");
+  head.appendChild(el("span", "roster-team-name", team.name));
+  const slot = (index.data.placementSlots || []).find(s => s.teamId === team.id);
+  const league = slot ? index.leagues.get(slot.leagueId)?.name || "" : "";
+  if (league) head.appendChild(el("span", "roster-league", league));
+  card.appendChild(head);
+  const list = el("ul", "roster-players");
+  const players = teamPlayers(index, payload.state, team.id);
+  for (const p of players) {
+    const li = el("li");
+    li.appendChild(el("span", "roster-player-name", p.name));
+    li.appendChild(genderBadges(p));
+    list.appendChild(li);
+  }
+  if (!players.length) list.appendChild(el("li", "muted", "登録選手はいません"));
+  card.appendChild(list);
+  return card;
 }
 
 // ---------------------------------------------------------------------------
@@ -562,7 +663,7 @@ function whenText(p) {
   return `${minuteText(p.startMinute)}〜　${index.courts.get(p.courtId)?.name ?? p.courtId}コート`;
 }
 
-/** 控え・確認の一覧（試合名と選手名の2列）。選手名は途中で折り返さず、長いときは「・」の後で次の行に送る */
+/** 控え・確認の一覧（試合名と選手名の2列）。長い選手名は「・」の後で次の行に送る */
 function fillPairList(list, matches, pairs) {
   pairs.forEach((pair, i) => {
     const names = el("span", "pair-names");
@@ -648,6 +749,10 @@ function writeJson(key, value) {
 let toastTimer = null;
 function toast(message, isError = false) {
   const t = $("toast");
+  // 誤りは、開いているダイアログの中に出す（外に出すとダイアログの後ろに隠れるため）
+  const dialogs = document.querySelectorAll("dialog[open]");
+  const host = isError && dialogs.length ? dialogs[dialogs.length - 1] : document.body;
+  if (t.parentElement !== host) host.appendChild(t);
   t.textContent = message;
   t.className = isError ? "toast error" : "toast";
   t.hidden = false;

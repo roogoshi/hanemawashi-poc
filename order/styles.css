@@ -88,7 +88,21 @@ svg.ic { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fil
 
 /* チームの選択 */
 .page-title { font-size: 1.15rem; font-weight: var(--w-medium); margin: 8px 0 14px; }
-.filters { display: flex; gap: 10px; margin-bottom: 12px; }
+.filters { display: grid; gap: 12px; margin-bottom: 12px; }
+/* 部の絞り込み：ラジオボタンを丸い札の形にし、部の色の点を付ける */
+.division-filter { border: 0; padding: 0; margin: 0; min-width: 0; }
+.division-filter legend { display: block; width: 100%; padding: 0; margin-bottom: 4px; font-size: .82rem; color: var(--muted); }
+.div-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.div-chip {
+  position: relative; flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 40px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--ink-2); font-size: .88rem; cursor: pointer;
+}
+.div-chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--div-color, var(--faint)); flex: none; }
+.div-chip.all::before { display: none; }
+.div-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.div-chip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: var(--w-medium); }
+.div-chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .field { display: grid; gap: 4px; font-size: .82rem; color: var(--muted); }
 .field.grow { flex: 1; }
 .field select, .field input {
@@ -101,7 +115,9 @@ svg.ic { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fil
   min-height: 52px; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
 }
 .team-item:hover { border-color: var(--accent); }
-.team-item .tag { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.team-item, .team-item:hover { border-left: 4px solid var(--div-color, var(--line)); }
+.team-item .tag { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.team-item .tag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--div-color, var(--faint)); flex: none; }
 
 /* タブ：表示の切り替え。下線型でボタンと区別する（docs/03） */
 .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
@@ -121,11 +137,13 @@ svg.ic { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fil
 .fixture.inProgress { background: var(--run-soft); }
 .fixture.finished { background: var(--done); box-shadow: none; }
 .fixture-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
-.fixture-title { font-weight: var(--w-medium); }
+.fixture-title { font-weight: var(--w-medium); display: inline-flex; align-items: baseline; gap: 6px; }
+.fixture-title::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--div-color, var(--faint)); flex: none; align-self: center; }
 .fixture-state { font-size: .8rem; color: var(--muted); white-space: nowrap; }
 .fixture.inProgress .fixture-state { color: var(--run); font-weight: var(--w-medium); }
 .fixture-when { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: .92rem; }
 .fixture-when .estimate { color: var(--amber); margin-left: .5em; }
+.fixture-when .estimate.early { color: var(--accent-ink); }
 .fixture-vs { color: var(--ink-2); font-size: .92rem; }
 .order-box { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 6px; font-size: .92rem; }
 .order-status { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -135,6 +153,25 @@ svg.ic { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fil
 .order-note { margin: 0; color: var(--muted); font-size: .84rem; }
 
 .player-list li { padding: 12px 16px; border-radius: 12px; background: var(--surface); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+
+/* 選手一覧：部ごとに、1段に2チーム */
+.roster { display: grid; gap: 20px; }
+.roster-title { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.roster-title::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--div-color, var(--faint)); flex: none; }
+.roster-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.roster-card { padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid transparent; min-width: 0; }
+.roster-card { border-left: 4px solid var(--div-color, var(--line)); }
+.roster-card.own { border-color: var(--accent); border-left-color: var(--div-color, var(--accent)); }
+.roster-team { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 6px; }
+.roster-team-name { font-weight: var(--w-medium); overflow-wrap: anywhere; }
+.roster-league { font-size: .74rem; color: var(--muted); white-space: nowrap; }
+.roster-players { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.roster-players li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 6px; font-size: .86rem; padding: 4px 0; border-top: 1px solid var(--line); }
+.roster-players li:first-child { border-top: 0; }
+.roster-player-name { overflow-wrap: anywhere; }
+.roster-players .badges { gap: 4px; }
+.roster-players .badge { font-size: .72rem; }
+.roster-more { display: block; width: 100%; margin-top: 16px; }
 
 /* オーダーの入力 */
 dialog { border: 0; border-radius: 16px; padding: 18px 18px 14px; max-width: 560px; width: calc(100% - 20px); color: var(--ink); box-shadow: 0 16px 48px rgba(0, 0, 0, .14); }
@@ -195,3 +232,7 @@ dialog h2 { margin: 0 0 4px; font-size: 1.08rem; font-weight: var(--w-medium); }
 .badge.male { background: #e3eefd; color: #2f5fb3; }
 .badge.female { background: #fde8ec; color: #b23a55; }
 .badge.outline { border: 1px solid var(--line); color: var(--muted); background: transparent; }
+/* 「最新にする」：読み込み中は印を回す */
+@keyframes refresh-spin { to { transform: rotate(360deg); } }
+#refresh:disabled .ic { animation: refresh-spin .9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { #refresh:disabled .ic { animation-duration: 2s; } }

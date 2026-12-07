@@ -6,16 +6,17 @@ import {
   allPlayers,
   divisionColor,
   playerOf,
+  sortedDivisionIds,
   teamTag,
 } from "./model.js";
+import { button, compareNames, el, icon } from "./ui.js";
 
 /**
- * ctx: { getIndex, getState, runOp, el, icon }
+ * ctx: { getIndex, getState, runOp }
  * 戻り値：{ render() }
  */
 export function createPlayersUi(ctx) {
   const $ = id => document.getElementById(id);
-  const { el, icon } = ctx;
   let editing = null; // { teamId, playerId? }
 
   $("pl-division").addEventListener("change", render);
@@ -34,9 +35,10 @@ export function createPlayersUi(ctx) {
     const original = new Set((index.data.players || []).map(p => p.id));
     const box = $("pl-teams");
     box.replaceChildren();
-    // 部ごとにまとめ、部の色を付ける（タイムテーブルと同じ色）
+    // 部ごとにまとめ、部の色を付ける。チームは名前の昇順
     const groups = new Map();
-    for (const team of index.teams.values()) {
+    const teams = [...index.teams.values()].sort((a, b) => compareNames(a.name, b.name));
+    for (const team of teams) {
       if (division && team.divisionId !== division) continue;
       const members = players
         .filter(p => p.teamId === team.id)
@@ -63,8 +65,9 @@ export function createPlayersUi(ctx) {
     if (!keys.length) box.appendChild(el("p", "hint", "当てはまるチームがありません。"));
   }
 
+  /** 部の並び（部の名前の昇順。部のないチームは最後） */
   function rank(index, divisionId) {
-    const i = index.divisionOrder.indexOf(divisionId);
+    const i = sortedDivisionIds(index).indexOf(divisionId);
     return i < 0 ? Infinity : i;
   }
 
@@ -75,7 +78,7 @@ export function createPlayersUi(ctx) {
     all.value = "";
     all.textContent = "すべて";
     sel.appendChild(all);
-    for (const id of index.divisionOrder) {
+    for (const id of sortedDivisionIds(index)) {
       const o = document.createElement("option");
       o.value = id;
       o.textContent = index.divisions.get(id).name;
@@ -98,19 +101,12 @@ export function createPlayersUi(ctx) {
       const changed = state.players && state.players[p.id];
       const mark = p.removed ? "削除済み" : !original.has(p.id) ? "当日追加" : changed ? "変更あり" : "";
       if (mark) li.appendChild(el("span", "pl-mark", mark));
-      const edit = el("button", "btn-text small", "変更");
-      edit.type = "button";
-      edit.addEventListener("click", () => open(index, team, p));
-      li.appendChild(edit);
+      li.appendChild(button("変更", "btn-text small", () => open(index, team, p)));
       ul.appendChild(li);
     }
     if (!members.length) ul.appendChild(el("li", "hint", "登録選手がいません。"));
     card.appendChild(ul);
-    const add = el("button", "btn-outline btn-small btn-icon");
-    add.type = "button";
-    add.append(icon("plus"), "選手を追加");
-    add.addEventListener("click", () => open(index, team, null));
-    card.appendChild(add);
+    card.appendChild(button("選手を追加", "btn-outline btn-small", () => open(index, team, null), "plus"));
     return card;
   }
 

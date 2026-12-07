@@ -36,10 +36,11 @@
     <section id="team-select" hidden>
       <h1 class="page-title">チームを選んでください</h1>
       <div class="filters">
-        <label class="field">
-          <span>部</span>
-          <select id="division-filter"></select>
-        </label>
+        <!-- 部の絞り込み：部の色の点が付いたラジオボタン（中身は app.js で作る） -->
+        <fieldset class="division-filter">
+          <legend>部</legend>
+          <div id="division-filter" class="div-chips"></div>
+        </fieldset>
         <label class="field grow">
           <span>名前で探す</span>
           <input id="team-search" type="search" autocomplete="off" placeholder="チーム名の一部">
@@ -54,10 +55,11 @@
       <div class="tabs" role="tablist">
         <button type="button" role="tab" class="tab" id="tab-fixtures" aria-selected="true" aria-controls="panel-fixtures">対戦一覧</button>
         <button type="button" role="tab" class="tab" id="tab-players" aria-selected="false" aria-controls="panel-players">登録選手</button>
+        <button type="button" role="tab" class="tab" id="tab-roster" aria-selected="false" aria-controls="panel-roster">選手一覧</button>
       </div>
       <div class="refresh-row">
         <span id="loaded-at" class="muted small"></span>
-        <button type="button" id="refresh" class="btn-text btn-small">最新にする</button>
+        <button type="button" id="refresh" class="btn-text btn-small btn-icon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/></svg>最新にする</button>
       </div>
       <div id="panel-fixtures" role="tabpanel" aria-labelledby="tab-fixtures">
         <ul id="fixture-list" class="fixture-list"></ul>
@@ -70,6 +72,11 @@
       </div>
       <div id="panel-players" role="tabpanel" aria-labelledby="tab-players" hidden>
         <ul id="player-list" class="player-list"></ul>
+      </div>
+      <!-- 選手一覧：同じ部のチームの選手。「ほかの部も見る」でほかの部を足す -->
+      <div id="panel-roster" role="tabpanel" aria-labelledby="tab-roster" hidden>
+        <div id="roster" class="roster"></div>
+        <button type="button" id="roster-more" class="btn-outline roster-more" hidden>ほかの部も見る</button>
       </div>
     </section>
   </main>

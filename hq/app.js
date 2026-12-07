@@ -5,6 +5,7 @@ import {
   validateAgainstSchema,
   validateSemantics,
 } from "../shared/operations-validate.js";
+import { el, icon, option } from "./ui.js";
 import {
   PROGRESS,
   PROGRESS_LABEL,
@@ -25,6 +26,7 @@ import {
   participantsOf,
   playerOf,
   printStatus,
+  sortedDivisionIds,
 } from "./model.js";
 import { createOrderUi } from "./orders-ui.js";
 import { createPlayersUi } from "./players-ui.js";
@@ -105,17 +107,14 @@ async function boot() {
     getIndex: () => index,
     getState: () => state,
     runOp: (op, options) => runOp(op, options),
-    el,
-    icon,
     toast,
     formatMinute,
   });
-  const shared = { getIndex: () => index, getState: () => state, runOp: (op, options) => runOp(op, options), el, clockText, icon };
+  const shared = { getIndex: () => index, getState: () => state, runOp: (op, options) => runOp(op, options), clockText };
   playersUi = createPlayersUi(shared);
   teamsUi = createTeamsUi(shared);
   printUi = createPrintUi({
     ...shared,
-    icon,
     formatMinute,
     toast,
     confirm: (title, lines, okLabel) => confirmWarnings(title, lines, okLabel),
@@ -294,21 +293,18 @@ function render() {
   fitGrid();
 }
 
-/**
- * 表の枠の下端を、画面下の操作バーの上にそろえる。
- * 枠が操作バーの裏に入ると、横スクロールバーが隠れて横に動かせなくなるため（幅が狭いと操作バーが2段になる）。
- */
-/** ページの下に操作バーの高さ分の余白を取る（一番下のフッターなどが操作バーの裏に隠れないように） */
+/** ページの下に操作バーの高さ分の余白を取る（フッターなどが操作バーの裏に隠れないように） */
 function reserveBarSpace() {
   document.body.style.paddingBottom = `${$("actionbar").hidden ? 0 : $("actionbar").offsetHeight + 24}px`;
 }
 
+/** 表の枠の下端を操作バーの上にそろえる（裏に入ると横スクロールバーが隠れて横に動かせないため） */
 function fitGrid() {
   const wrap = $("grid-wrap");
   const bar = $("actionbar");
   if (!wrap || !bar || $("board").hidden) return;
   const viewport = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-  // 操作バーは画面に固定。枠の上端はページの先頭からの位置で見る（ページを下へ動かしても同じ高さにする）
+  // 枠の上端はページの先頭からの位置で見る（ページを下へ動かしても同じ高さにする）
   const barTop = Math.min(bar.getBoundingClientRect().top, viewport);
   const wrapTopInPage = wrap.getBoundingClientRect().top + window.scrollY;
   const height = Math.round(barTop - wrapTopInPage - 12);
@@ -347,21 +343,16 @@ function divisionColor(divisionId) {
 function renderLegend() {
   const box = $("legend");
   box.replaceChildren();
-  // 部の名前の数字順（1部→4部）。数字のない名前はJSONの順のまま後ろに並べる
-  const divisionNumber = id => {
-    const m = /\d+/.exec(index.divisions.get(id)?.name || "");
-    return m ? Number(m[0]) : Infinity;
-  };
-  const ordered = [...index.divisionOrder].sort((a, b) => divisionNumber(a) - divisionNumber(b));
-  for (const id of ordered) {
+  // 部の名前の昇順（1部→4部）
+  for (const id of sortedDivisionIds(index)) {
     const span = el("span", null, index.divisions.get(id).name);
     const sw = el("i", "sw");
     sw.style.background = divisionColor(id);
     span.prepend(sw);
     box.appendChild(span);
   }
+  // 状態の凡例（開始前は白なので出さない）
   const states = [
-    ["#ffffff", "開始前"],
     ["#e3eefd", "進行中"],
     ["#ececef", "終了"],
   ];
@@ -387,7 +378,7 @@ function renderLegend() {
     box.appendChild(span);
   }
   // 結果を入れた対戦の印（スコアは出さない。docs/11）。終了前はオレンジ、終了後は灰色
-  for (const [cls, label] of [["result-done early", "結果入力済み（終了前）"], ["result-done", "結果入力済み"]]) {
+  for (const [cls, label] of [["result-done early", "結果入力済み（試合終了前）"], ["result-done", "結果入力済み"]]) {
     const span = el("span", "legend-ic", label);
     const mark = el("span", cls);
     mark.appendChild(icon("check"));
@@ -465,7 +456,7 @@ function renderFixture(f, fs, p) {
   block.setAttribute("aria-selected", selected.has(f.id) ? "true" : "false");
   block.style.setProperty("--div-color", divisionColor(f.divisionId));
 
-  // 1行目：対戦名（「1部Aリーグ 1」「3部AB組決勝」など）。番号が切れないよう1行を使う
+  // 1行目：対戦名（番号が切れないよう1行を使う）
   const top = el("div", "top");
   top.appendChild(el("span", "num", fixtureTitle(f)));
   block.appendChild(top);
@@ -478,8 +469,7 @@ function renderFixture(f, fs, p) {
     // 順位・結果から入ったチームは、元の枠（「Aリーグ 1位」など）を吹き出しで出す
     if (fs.autoTeams && fs.autoTeams[i] && fs.autoTeams[i] === part.teamId) nameEl.title = participantLabel(index, (f.participants || [])[i]);
     side.appendChild(nameEl);
-    // 差し替えた枠には控えめな印（docs/07）。元のチームと理由は吹き出しで見られる
-    // 順位・結果から自動で入れたチーム（fs.autoTeams と同じ）は差し替えではない
+    // 本部が差し替えた枠には印を付け、元のチームと理由を吹き出しで出す（自動で入ったチームは差し替えではない）
     const manual = fs.teams && fs.teams[i] && fs.teams[i] !== (fs.autoTeams && fs.autoTeams[i]);
     const replaced = manual ? [...(fs.teamHistory || [])].reverse().find(h => h.side === i && !h.auto) : null;
     if (replaced) {
@@ -492,9 +482,8 @@ function renderFixture(f, fs, p) {
   });
 
   const icons = el("div", "icons");
-  // 審判用紙の印（docs/06）。色は意味ごとに揃える（docs/11）。終了した対戦は灰色
+  // 審判用紙の印（docs/06）。押すと印刷する。Tab の止まり先は枠だけにする
   const ps = printStatus(index, state, f.id);
-  // 印を押すと、その対戦の審判用紙を印刷する（操作バーの「印刷」と同じ流れ）。Tab の止まり先は枠だけにする
   const pr = el("button", `print-mark ${ps.status}`);
   pr.type = "button";
   pr.tabIndex = -1;
@@ -504,15 +493,14 @@ function renderFixture(f, fs, p) {
   pr.appendChild(icon(printIconName(ps.status)));
   icons.appendChild(pr);
   if (p.moved) {
-    // 編集済みの印（コート・時間を変えた対戦だけ。オーダー・チームの変更は別の印）：時計に矢印が回るマーク（凡例で説明）。元の配置は吹き出しで見られる
+    // 編集済みの印（コート・時間を変えた対戦だけ）。元の配置は吹き出しで出す
     const moved = el("span", "moved");
     moved.appendChild(icon("history"));
     const base = basePlacement(f);
     moved.title = `編集済み（元の予定：${base ? `${index.courts.get(base.courtId)?.name ?? base.courtId}コート ${formatMinute(base.startMinute)}` : "未配置"}）`;
     icons.appendChild(moved);
   }
-  // 結果（docs/11）：スコアは出さず、入れたことだけチェックで出す。終了前に入れたものはオレンジ、終了したら灰色。
-  // 終了して未入力なら押せる「結果未入力」
+  // 結果はスコアを出さず、入れたことだけ印で出す（終了前はオレンジ）。終了して未入力なら押せる「結果未入力」（docs/11）
   const score = resultsUi.scoreText(f.id);
   if (score) {
     const early = fs.progress !== PROGRESS.finished;
@@ -531,11 +519,9 @@ function renderFixture(f, fs, p) {
     rm.appendChild(document.createTextNode("結果未入力"));
     icons.appendChild(rm);
   }
-  // 状態は最下行の右端。印は進行中（▶）だけ。開始前は白、終了は灰色の背景だけで表す（docs/11）
+  // 状態は最下行の右端。文字は出さず背景色で表し、進行中だけ▶と開始時刻（12:03〜）を出す（docs/11）
   const st = el("span", "state");
   if (fs.progress === PROGRESS.inProgress) st.appendChild(icon("play"));
-  // 状態は背景色とマークで分かるので文字は出さない（凡例で説明）。最下行が折り返さないようにするため。
-  // 進行中だけは実際の開始時刻を「12:03〜」の形で出す
   const startedAt = fs.progress === PROGRESS.inProgress && fs.actualStart ? clockText(fs.actualStart) : "";
   if (startedAt) st.appendChild(document.createTextNode(`${startedAt}〜`));
   const played = playedText(fs);
@@ -608,7 +594,7 @@ function renderLog() {
     if (entry.op === "rankSet" && entry.detail) {
       const league = index.leagues.get(entry.detail.leagueId);
       const name = t => index.teams.get(t)?.name ?? t;
-      // ranks は同率の組の中の順番（1から）。表の順位と取り違えないよう、上から順に「→」でつなぐ（同じ順番は「＝」）
+      // ranks は同率の組の中の順番（1から）。上から「→」でつなぐ（同じ順番は「＝」）
       const r = entry.detail.ranks;
       const order = r ? entry.detail.teams.slice().sort((a, b) => r[a] - r[b]) : [];
       const chain = order.map((t, i) => (i ? (r[t] === r[order[i - 1]] ? " ＝ " : " → ") : "") + name(t)).join("");
@@ -618,7 +604,7 @@ function renderLog() {
       const league = index.leagues.get(entry.detail.leagueId);
       const name = t => index.teams.get(t)?.name ?? t;
       const r = entry.detail.ranks;
-      // 一部の順位だけ確定することもあるので、順位の番号をつけて並べる（例：1位 A、2位 B）
+      // 一部の順位だけ確定することもあるので、順位の番号を付けて並べる
       const order = r ? Object.keys(r).sort((a, b) => r[a] - r[b]) : [];
       const chain = order.map(t => `${r[t]}位 ${name(t)}`).join("、");
       text += `${league ? `${index.divisions.get(league.divisionId)?.name ?? ""}${league.name}` : ""}（${entry.detail.confirm === false ? "取り消し" : chain}）`;
@@ -721,7 +707,7 @@ function updateActions() {
   $("selection-hint").textContent = multiMode
     ? "タップで追加・解除（複数選択オン）"
     : fx.length > 1 ? "Escで選択解除"
-      // タッチ操作の端末（iPadなど）にはキーの案内ではなく「複数選択」ボタンを案内する
+      // タッチの端末（iPadなど）には「複数選択」ボタンを案内する
       : matchMedia("(pointer: coarse)").matches ? "「複数選択」でまとめて選べます" : `${mod}・Shift＋クリックで複数選択`;
   $("act-start").disabled = !fx.length || progress.some(p => p !== PROGRESS.notStarted);
   $("act-end").disabled = !fx.length || progress.some(p => p !== PROGRESS.inProgress);
@@ -735,9 +721,16 @@ function updateActions() {
   if (busy) {
     for (const id of ["act-start", "act-end", "act-edit", "act-undo", "act-order", "act-print", "act-result"]) $(id).disabled = true;
   }
-  // 次にやる操作だけを塗りつぶしにする（docs/11）。複数選んだときは、選んだ中にある次の操作をすべて塗る
+  // 次にやる操作だけを塗る（docs/11）。複数選んだときは、それぞれの次の操作をすべて塗る
   const next = new Set(fx.map(f => nextAction(f.id)));
-  for (const [id, action] of [["act-print", "print"], ["act-start", "start"], ["act-end", "end"], ["act-order", "order"], ["act-result", "result"]]) {
+  for (const [id, action] of [
+    ["act-print", "print"],
+    ["act-start", "start"],
+    ["act-end", "end"],
+    ["act-order", "order"],
+    ["act-result", "result"],
+    ["act-edit", "edit"],
+  ]) {
     const on = next.has(action) && !$(id).disabled;
     $(id).classList.toggle("btn-primary", on);
     $(id).classList.toggle("btn-outline", !on);
@@ -748,7 +741,7 @@ function updateActions() {
 
 /**
  * 対戦の次にやる操作（ふだんの流れ：オーダー→印刷→試合開始→終了→結果）。
- * 開始前：オーダーがそろっていなければ order、印刷が要れば print（印刷待ち・追加提出・再印刷待ち）、印刷済みなら start。
+ * 開始前：「本部決定」の枠が空いていれば edit、オーダーがそろっていなければ order、印刷が要れば print、印刷済みなら start。
  * 進行中は end。終了して結果がなければ result、結果があれば null
  */
 function nextAction(id) {
@@ -757,6 +750,7 @@ function nextAction(id) {
   if (progress === PROGRESS.inProgress) return "end";
   if (progress === PROGRESS.finished) return fs.result ? null : "result";
   if (progress !== PROGRESS.notStarted) return null;
+  if (undecidedSide(id) >= 0) return "edit";
   const status = printStatus(index, state, id).status;
   if (status === PRINT_STATUS.notReady) return "order";
   if (status === PRINT_STATUS.printed) return "start";
@@ -814,7 +808,11 @@ function closeEditMenu() {
 function runEditAction(act) {
   closeEditMenu();
   if (act === "move") openMove();
-  else if (act === "team") teamsUi.open([...selected][0]);
+  else if (act === "team") {
+    // 「本部決定」の枠が空いていれば、その枠を選んだ状態で開く
+    const [id] = [...selected];
+    teamsUi.open(id, Math.max(0, undecidedSide(id)));
+  }
   else if (act === "swap") doSwap();
   else if (act === "shift") openShift();
 }
@@ -866,11 +864,12 @@ async function runOp(op, { title, success, errorBox, ask, okLabel } = {}) {
     toast(success + (force ? "\n（警告を確認のうえ実行）" : ""));
     return true;
   } catch (error) {
-    if (error instanceof GasError && error.network) {
-      toast(error.message + "\n届いていない可能性があります。画面の状態を確かめてから、もう一度押してください。", true);
-    } else {
-      toast(error.message, true);
-    }
+    const message = error instanceof GasError && error.network
+      ? error.message + "\n届いていない可能性があります。画面の状態を確かめてから、もう一度押してください。"
+      : error.message;
+    // ダイアログから保存したときは、ダイアログの中にも出す（後ろの画面だけでは気づけないため）
+    if (errorBox) errorBox.replaceChildren(el("li", null, message));
+    toast(message, true);
     return false;
   } finally {
     setBusy(false);
@@ -890,10 +889,24 @@ async function refreshState() {
   }
 }
 
+let busyTimer = null;
 function setBusy(value) {
   busy = value;
   document.body.classList.toggle("is-busy", value);
   updateActions();
+  // 保存中の印。すぐ終わるときにちらつかないよう少し待ってから出す。ダイアログが開いていればその中に出す
+  const note = $("busy-note");
+  clearTimeout(busyTimer);
+  if (value) {
+    busyTimer = setTimeout(() => {
+      const dialogs = document.querySelectorAll("dialog[open]");
+      const host = dialogs.length ? dialogs[dialogs.length - 1] : document.body;
+      if (note.parentElement !== host) host.appendChild(note);
+      note.hidden = false;
+    }, 150);
+  } else {
+    note.hidden = true;
+  }
 }
 
 async function doStart() {
@@ -1079,7 +1092,7 @@ async function doImport() {
 
 /** 大会データの読み込みの欄を、今の保存先に合わせる（大会設定のタブを開いたとき） */
 function prepareImport() {
-  // 共有のデータは画面から消さない（消すときは GAS の resetAllData を承認のうえ使う。docs/13）
+  // 共有のデータは画面から消さない（消すときは GAS の resetAllData。docs/13）
   $("danger-zone").hidden = !index || store.kind === "gas";
   $("import-note").textContent = store.kind === "gas"
     ? "シミュレーターが書き出した当日運用JSONを選びます。取り込むと、共有先（GAS）に保存され、合言葉を入れたほかの端末にも表示されます。"
@@ -1149,6 +1162,27 @@ function bindEvents() {
   $("act-start").addEventListener("click", doStart);
   $("act-end").addEventListener("click", doEnd);
   $("act-undo").addEventListener("click", doUndo);
+  // 下のツールバーのボタンの印（複数選択・選択解除には付けない）
+  for (const [id, name] of [
+    ["act-print", "print"],
+    ["act-start", "play"],
+    ["act-end", "flag"],
+    ["act-undo", "undo"],
+    ["act-order", "users"],
+    ["act-result", "clipboardPen"],
+    ["act-edit", "pencil"],
+  ]) {
+    $(id).classList.add("btn-icon");
+    $(id).prepend(icon(name));
+  }
+  // 「対戦の編集」のメニューの印（コート・時間とチームの差し替えは、表の印と同じ形）
+  const menuIcons = {
+    move: "history",
+    team: "swapTeam",
+    swap: "swap",
+    shift: "moveVertical",
+  };
+  for (const item of $("edit-menu").querySelectorAll("[data-act]")) item.prepend(icon(menuIcons[item.dataset.act]));
   $("act-edit").addEventListener("click", toggleEditMenu);
   $("edit-menu").addEventListener("click", event => {
     const item = event.target.closest("[data-act]");
@@ -1179,10 +1213,13 @@ function bindEvents() {
     const [id] = [...selected];
     if (id) resultsUi.open(id);
   });
-  // ダブルクリック（タッチではダブルタップ）でもオーダー画面を開く
+  // ダブルクリック（ダブルタップ）でオーダーを開く。開始前で「本部決定」の枠が空いていれば、その枠の差し替えを開く（docs/11）
   $("grid").addEventListener("dblclick", event => {
     const block = event.target.closest(".fx");
-    if (block) orderUi.open(block.dataset.id);
+    if (!block) return;
+    const side = undecidedSide(block.dataset.id);
+    if (side >= 0) teamsUi.open(block.dataset.id, side);
+    else orderUi.open(block.dataset.id);
   });
   $("act-clear").addEventListener("click", () => { selected.clear(); refreshSelection(); });
   $("act-multi").addEventListener("click", () => {
@@ -1304,24 +1341,9 @@ function downloadBackup() {
 // ---------------------------------------------------------------------------
 // 小物
 // ---------------------------------------------------------------------------
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = text;
-  return node;
-}
-
 function place(node, col, row) {
   node.style.gridColumn = String(col);
   node.style.gridRow = String(row);
-}
-
-function option(value, label, isSelected) {
-  const o = document.createElement("option");
-  o.value = value;
-  o.textContent = label;
-  if (isSelected) o.selected = true;
-  return o;
 }
 
 /** 実際に試合をした時間。「12:03〜12:58（55分）」、進行中は「12:03〜」 */
@@ -1341,9 +1363,22 @@ function clockText(iso) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** 開始前の対戦で、「本部決定」のまま空いている最初の枠の番号（なければ -1） */
+function undecidedSide(fixtureId) {
+  const f = index && index.fixtures.get(fixtureId);
+  if (!f) return -1;
+  const fs = fixtureState(state, fixtureId);
+  if (fs.progress !== PROGRESS.notStarted) return -1;
+  return participantsOf(f, fs).findIndex(p => p.type === "undecided");
+}
+
 let toastTimer = null;
 function toast(message, isError = false) {
   const box = $("toast");
+  // 誤りは開いているダイアログの中に出す（外だと隠れるため）。成功の知らせは、閉じても見えるよう画面の側に出す
+  const dialogs = document.querySelectorAll("dialog[open]");
+  const host = isError && dialogs.length ? dialogs[dialogs.length - 1] : document.body;
+  if (box.parentElement !== host) host.appendChild(box);
   box.textContent = message;
   box.classList.toggle("error", isError);
   box.hidden = false;
@@ -1351,53 +1386,5 @@ function toast(message, isError = false) {
   toastTimer = setTimeout(() => { box.hidden = true; }, isError ? 9000 : 4000);
 }
 
-const ICON_PATHS = {
-  play: ["M7 5l12 7-12 7z"],
-  history: ["M3 12a9 9 0 1 0 2.64-6.36L3 8", "M3 3v5h5", "M12 7v5l3 2"],
-  // プリンター。印刷済み・要確認は右下を空けて、チェック・「！」を入れる
-  print: [
-    "M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4",
-    "M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2",
-    "M7 14h10v5a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z",
-    "M17 12h.01",
-  ],
-  clipboardPen: ["M9 4h6v3H9z", "M15 5h2a2 2 0 0 1 2 2v4", "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4", "M18.4 13.6l2 2L15 21h-2v-2z"],
-  swapTeam: ["M4 8h13", "M14 5l3 3-3 3", "M20 16H7", "M10 13l-3 3 3 3"],
-  plus: ["M12 5v14", "M5 12h14"],
-  check: ["M5 12l5 5L20 7"],
-  // 右下の記号のまわりは、プリンターの線を記号から線の太さ1本ぶん以上離す
-  printCheck: [
-    "M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4",
-    "M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 1.73 1",
-    "M12 14H7v5a2 2 0 0 0 2 2h1.5",
-    "M17 12h.01",
-    "M14.5 19l3 3 5.5-6.5",
-  ],
-  printAlert: [
-    "M7 9V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4",
-    "M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 1.73 1",
-    "M12 14H7v5a2 2 0 0 0 2 2h1.5",
-    "M17 12h.01",
-    "M20.5 14.5v5.8",
-    "M20.5 22.9h.01",
-  ],
-  paper: ["M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5", "M9 13h6", "M9 17h4"],
-  trash: ["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 13h10l1-13", "M9 7V4h6v3"],
-  undo: ["M9 14L4 9l5-5", "M4 9h10a6 6 0 0 1 0 12h-3"],
-};
-
-function icon(name) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("class", "ic");
-  svg.setAttribute("aria-hidden", "true");
-  for (const d of ICON_PATHS[name] || []) {
-    const path = document.createElementNS(ns, "path");
-    path.setAttribute("d", d);
-    svg.appendChild(path);
-  }
-  return svg;
-}
 
 boot();

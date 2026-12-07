@@ -9,12 +9,13 @@ import {
   fixtureState,
   printStatus,
 } from "./model.js";
+import { button, el, icon } from "./ui.js";
 import { buildPrintPages, fitPrintText } from "./print.js";
 
 /** 主催者のロゴ（スコアシートの左上）。大会ごとに差し替えるときは、このファイルを置き換える */
 const PRINT_LOGO_URL = "./print-logo.png";
 
-/** 審判用紙の印：印刷待ち・オーダー待ちはプリンター、印刷済みはチェック、印刷後に対応が要るもの（追加提出・再印刷待ち）は「！」 */
+/** 審判用紙の印：ふだんはプリンター、印刷済みはチェック、印刷後に対応が要るもの（追加提出・再印刷待ち）は「！」 */
 export function printIconName(status) {
   if (status === PRINT_STATUS.printed) return "printCheck";
   if (status === PRINT_STATUS.added || status === PRINT_STATUS.reprint) return "printAlert";
@@ -22,12 +23,11 @@ export function printIconName(status) {
 }
 
 /**
- * ctx: { getIndex, getState, runOp, el, icon, formatMinute, confirm(title, lines, okLabel), toast, select(id) }
+ * ctx: { getIndex, getState, runOp, formatMinute, confirm(title, lines, okLabel), toast, select(id) }
  * 戻り値：{ render(), print(ids), mark(fixtureId) }
  */
 export function createPrintUi(ctx) {
   const $ = id => document.getElementById(id);
-  const { el, icon } = ctx;
 
   $("print-show-all").addEventListener("change", render);
   $("print-all-ready").addEventListener("click", () => print(readyIds()));
@@ -171,19 +171,11 @@ export function createPrintUi(ctx) {
       if (s.status === PRINT_STATUS.added || s.status === PRINT_STATUS.reprint) {
         buttons.appendChild(button("手書きで補った", "btn-text small", () => handwritten(f.id)));
       }
-      if (fs.print) buttons.appendChild(button("記録を取り消す", "btn-text small", () => clear(f.id)));
+      if (fs.print) buttons.appendChild(button("記録を取り消す", "btn-text small btn-icon", () => clear(f.id), "undo"));
       li.appendChild(buttons);
       list.appendChild(li);
     }
     if (!rows.length) list.appendChild(el("li", "hint", showAll ? "対戦がありません。" : "印刷の要る対戦はありません。"));
-  }
-
-  function button(text, className, onClick, iconName) {
-    const b = el("button", className, text);
-    if (iconName) b.prepend(icon(iconName));
-    b.type = "button";
-    b.addEventListener("click", onClick);
-    return b;
   }
 
   /** ロゴの画像を読み込んでから印刷する（読み込めなくても待ちすぎない） */

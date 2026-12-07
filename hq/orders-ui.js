@@ -19,23 +19,25 @@ import {
   teamPlayers,
   validateOrder,
 } from "./model.js";
+import { button, el } from "./ui.js";
 
 /**
- * ctx: { getIndex, getState, runOp, el, icon, toast, formatMinute, isBusy }
+ * ctx: { getIndex, getState, runOp, toast, formatMinute }
  * 戻り値：{ open(fixtureId), render(), dotFor(fixtureId, teamId), openSettings() }
  */
 export function createOrderUi(ctx) {
   const $ = id => document.getElementById(id);
-  const { el } = ctx;
   let openId = null; // 開いている対戦
-  let editingTeam = null; // 入力中のチーム
+  // 入力中のチーム（teamId → 入力中の中身 [[選手ID, 選手ID]…]。null は提出済みの中身から始める）。
+  // 保存か「やめる」まで残し、ほかの端末の保存でダイアログを作り直しても消えない。閉じると捨てる
+  const editing = new Map();
   let editingMatches = null; // 対戦ごとの試合の決め方を編集中
 
   $("od-close").addEventListener("click", () => $("order-dialog").close());
   $("order-dialog").addEventListener("close", () => {
     if ($("order-dialog").open) return; // 閉じてすぐ別の対戦を開いた場合（close は後から届く）
     openId = null;
-    editingTeam = null;
+    editing.clear();
     editingMatches = null;
   });
   $("order-show-all").addEventListener("change", renderPanel);
@@ -75,7 +77,7 @@ export function createOrderUi(ctx) {
   // -------------------------------------------------------------------------
   function open(fixtureId) {
     openId = fixtureId;
-    editingTeam = null;
+    editing.clear();
     editingMatches = null;
     renderDialog();
     if (!$("order-dialog").open) $("order-dialog").showModal();
@@ -99,6 +101,9 @@ export function createOrderUi(ctx) {
     $("od-rules").textContent = matches.map(matchLabel).join("・");
     $("od-errors").replaceChildren();
     const sides = $("od-sides");
+    // 作り直す前に選んでいた欄（ほかの端末の保存で作り直したとき、同じ欄に戻す）
+    const focused = sides.contains(document.activeElement) ? document.activeElement.dataset.slot : null;
+    const scrollTop = $("order-dialog").scrollTop;
     sides.replaceChildren();
     const teams = fixedTeamIds(f, fs);
     if (!teams.length) sides.appendChild(el("p", "hint", "出場チームが決まっていません。"));
@@ -110,6 +115,11 @@ export function createOrderUi(ctx) {
       sides.appendChild(el("p", "hint od-voided", `${h.auto ? "順位・結果の変更で無効" : "差し替えで無効"}：${name}のオーダー（${ORDER_STATUS_LABEL[h.voidedOrder.status]}${h.voidedOrder.pairs ? `：${h.voidedOrder.pairs.map(pair => pair.map(playerName).join("・")).join("／")}` : ""}）`));
     }
     renderMatchOverride(f);
+    $("order-dialog").scrollTop = scrollTop;
+    if (focused) {
+      const again = [...sides.querySelectorAll("select[data-slot]")].find(s => s.dataset.slot === focused);
+      if (again) again.focus({ preventScroll: true });
+    }
   }
 
   function renderSide(f, teamId, matches) {
@@ -124,7 +134,7 @@ export function createOrderUi(ctx) {
     head.appendChild(el("span", `od-status ${order ? order.status : "none"}`, label));
     box.appendChild(head);
 
-    if (editingTeam === teamId) {
+    if (editing.has(teamId)) {
       box.appendChild(renderEditor(f, teamId, matches, order));
       return box;
     }
@@ -143,12 +153,12 @@ export function createOrderUi(ctx) {
     }
     const buttons = el("div", "od-buttons");
     const edit = button(order && order.pairs ? "修正" : "代理入力", "btn-outline", () => {
-      editingTeam = teamId;
+      editing.set(teamId, null);
       renderDialog();
     }, "clipboardPen");
     buttons.appendChild(edit);
     if (!order) buttons.appendChild(button("紙で受け取った", "btn-outline", () => markPaper(f, teamId), "paper"));
-    if (order) buttons.appendChild(button("取り消し", "btn-text danger-text", () => clearOrder(f, teamId)));
+    if (order) buttons.appendChild(button("取り消し", "btn-text danger-text", () => clearOrder(f, teamId), "undo"));
     box.appendChild(buttons);
     return box;
   }
@@ -158,6 +168,7 @@ export function createOrderUi(ctx) {
     const state = ctx.getState();
     const wrap = el("div", "od-editor");
     const players = teamPlayers(index, state, teamId);
+    const draft = editing.get(teamId); // 入力中の中身（作り直す前のもの）。なければ提出済みの中身から
     const selects = [];
     matches.forEach((m, i) => {
       const row = el("div", "od-edit-row");
@@ -165,11 +176,16 @@ export function createOrderUi(ctx) {
       for (let k = 0; k < 2; k++) {
         const select = document.createElement("select");
         select.setAttribute("aria-label", `${m.name}の${k + 1}人目`);
+        select.dataset.slot = `${teamId}:${i}:${k}`; // 作り直したあと、同じ欄に戻るため
         select.appendChild(new Option("—", ""));
         for (const p of players) select.appendChild(new Option(`${p.name}（${genderText(p, state)}）`, p.id));
-        const current = order && order.pairs && order.pairs[i] ? order.pairs[i][k] : "";
+        const source = draft || (order && order.pairs) || null;
+        const current = source && source[i] ? source[i][k] : "";
         select.value = current || "";
-        select.addEventListener("change", () => showRules());
+        select.addEventListener("change", () => {
+          editing.set(teamId, pairs());
+          showRules();
+        });
         selects.push({ select, i, k });
         row.appendChild(select);
       }
@@ -196,12 +212,12 @@ export function createOrderUi(ctx) {
         { title: "大会の決まりに合わない点があります。このまま保存しますか？", success: `${team ? team.name : ""}のオーダーを保存しました。`, errorBox: $("od-errors") },
       );
       if (ok) {
-        editingTeam = null;
+        editing.delete(teamId);
         renderDialog();
       }
     }));
     buttons.appendChild(button("やめる", "btn-text", () => {
-      editingTeam = null;
+      editing.delete(teamId);
       renderDialog();
     }));
     wrap.appendChild(buttons);
@@ -444,15 +460,6 @@ export function createOrderUi(ctx) {
   // -------------------------------------------------------------------------
   // 小物
   // -------------------------------------------------------------------------
-  /** iconName を渡すと頭に印を付ける */
-  function button(text, className, onClick, iconName) {
-    const b = el("button", iconName ? `${className} btn-icon` : className, text);
-    if (iconName) b.prepend(ctx.icon(iconName));
-    b.type = "button";
-    b.addEventListener("click", onClick);
-    return b;
-  }
-
   function playerName(id) {
     const p = playerOf(ctx.getIndex(), ctx.getState(), id);
     return p ? p.name : "（不明な選手）";

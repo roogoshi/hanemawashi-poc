@@ -71,7 +71,7 @@
       <p>下の「大会データの読み込み」で、当日運用JSONを読み込んでください。</p>
     </section>
 
-    <!-- 大会設定（docs/11 2026-12-06）：大会の概要、オーダーの設定、結果の設定、大会データの読み込み。大会データがないときは読み込みだけ出す -->
+    <!-- 大会設定（docs/11）：概要・オーダーの設定・結果の設定・大会データの読み込み。大会データがないときは読み込みだけ -->
     <section id="settings-view" hidden>
       <section class="panel" id="st-summary-box">
         <h2>大会の概要</h2>
@@ -157,8 +157,11 @@
         <p id="rs-missing-empty" class="hint">終了して結果がまだの対戦はありません。</p>
         <ul id="rs-missing" class="order-list"></ul>
       </section>
+      <nav class="panel rs-switch" id="rs-switch" aria-label="表示する部とリーグ">
+        <div id="rs-divisions" class="rs-leagues" role="group" aria-label="部"></div>
+        <div id="rs-leagues" class="rs-leagues rs-subs" role="group" aria-label="リーグ"></div>
+      </nav>
       <section class="panel" id="rs-standings-box">
-        <div id="rs-leagues" class="rs-leagues" role="group" aria-label="リーグ"></div>
         <div class="rs-head">
           <h2 id="rs-league-name"></h2>
           <span id="rs-league-state" class="rs-league-state"></span>
@@ -175,7 +178,7 @@
         <p class="hint">左の対戦の勝者が右の対戦に進みます。「Aリーグ 1位」などの枠には、リーグの順位を確定するとチーム名が入ります。</p>
       </section>
       <section class="panel" id="rs-others-box">
-        <h2>そのほかの対戦（オープン戦など）</h2>
+        <h2 id="rs-others-name">そのほかの対戦（オープン戦など）</h2>
         <ul id="rs-others" class="order-list"></ul>
       </section>
     </section>
@@ -229,6 +232,8 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <!-- 保存中の印（通信に時間がかかるとき、止まって見えないように） -->
+  <div id="busy-note" class="busy-note" role="status" aria-live="polite" hidden><span class="busy-spin" aria-hidden="true"></span><span>保存しています…</span></div>
 
   <dialog id="move-dialog">
     <form method="dialog" id="move-form">
@@ -249,7 +254,7 @@
       <h2>チームの差し替え</h2>
       <p id="td-target"></p>
       <label>差し替える枠 <select id="td-side"></select></label>
-      <label>新しいチーム <select id="td-team"></select></label>
+      <label>差替え後のチーム <select id="td-team"></select></label>
       <label>理由（任意） <input type="text" id="td-reason" class="text-input" maxlength="100" placeholder="例：棄権のため"></label>
       <p class="hint">差し替えると、前のチームのオーダーは無効になります（内容は履歴に残ります）。開始前の対戦だけ差し替えられます。</p>
       <div id="td-history"></div>
@@ -375,20 +380,25 @@
   <!-- 結果の入力（紙の表紙に近い並び。docs/07） -->
   <dialog id="result-dialog" class="result-dialog">
     <form method="dialog" id="result-form" novalidate>
-      <h2 id="rd-title">結果</h2>
-      <p id="rd-sub" class="hint"></p>
-      <div class="rd-teams">
-        <span id="rd-team-0" class="rd-team"></span>
-        <span id="rd-total" class="rd-total"></span>
-        <span id="rd-team-1" class="rd-team"></span>
+      <!-- 上（対戦とチーム）と下（誤り・ボタン）は、スクロールしても見えたままにする -->
+      <div class="rd-head">
+        <h2 id="rd-title">結果</h2>
+        <p id="rd-sub" class="hint"></p>
+        <div class="rd-teams">
+          <span id="rd-team-0" class="rd-team"></span>
+          <span id="rd-total" class="rd-total"></span>
+          <span id="rd-team-1" class="rd-team"></span>
+        </div>
       </div>
       <p class="hint">ルール：<span id="rd-rules"></span>。</p>
       <div id="rd-matches" class="rd-matches"></div>
-      <ul id="rd-errors" class="msg-list error"></ul>
-      <div class="row dlg-actions">
-        <button type="submit" value="ok" class="btn-primary">保存する</button>
-        <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
-        <button type="button" id="rd-clear" class="btn-text danger-text pd-side">結果を取り消す</button>
+      <div class="rd-foot">
+        <ul id="rd-errors" class="msg-list error"></ul>
+        <div class="row dlg-actions">
+          <button type="submit" value="ok" class="btn-primary">保存する</button>
+          <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
+          <button type="button" id="rd-clear" class="btn-text danger-text pd-side btn-icon">結果を取り消す</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -445,6 +455,8 @@
       <h3 class="os-h">順位の基準（上から順に比べる）</h3>
       <div id="rs-criteria-list" class="rs-criteria-list"></div>
       <p class="hint">すべての基準で同じときは、2チームなら直接対戦、3チーム以上なら同率どうしで数え直し、それでも決まらなければ本部が決めます。</p>
+      <p class="hint rs-counting-h">数え方（どの基準も、同じリーグの結果が入った対戦だけを数えます）</p>
+      <ul id="rs-counting" class="hint rs-counting"></ul>
       <ul id="rs-errors" class="msg-list error"></ul>
       <div class="row dlg-actions">
         <button type="submit" value="ok" class="btn-primary">保存する</button>

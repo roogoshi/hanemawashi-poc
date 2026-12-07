@@ -6,6 +6,8 @@ import {
   MATCH_STATUS_LABEL,
   PROGRESS,
   RANK_CRITERIA,
+  RANK_CRITERIA_FORMULA,
+  RANK_COUNTING_NOTE,
   applyOp,
   divisionColor,
   effectivePlacement,
@@ -23,7 +25,9 @@ import {
   playerOf,
   rankConfirmation,
   resultSettingsOf,
+  sortedDivisionIds,
 } from "./model.js";
+import { button, compareNames, el, icon } from "./ui.js";
 
 const OFFICIAL = i => `第${i + 1}ダブルス`;
 const PROGRESS_TEXT = {
@@ -31,17 +35,39 @@ const PROGRESS_TEXT = {
   [PROGRESS.inProgress]: "進行中",
   [PROGRESS.finished]: "終了",
 };
+/** チームが決まっていない対戦の案内（オープン戦の「本部決定」の枠など） */
+const UNDECIDED_NOTE = "タイムテーブルで対戦を選び「対戦の編集」でチームを決めると、結果を入れられます。";
 /** 同率で決まらないときの案内（docs/07） */
 const RANK_NOTE = "ジャンケンや本部判断などにより、該当チームの順位を決定してください。";
+/** 順位の決め手（表の順位の下に小さく出す。1つ目の基準で決まったときは出さない） */
+const REASON_TEXT = {
+  headToHead: "直接対戦",
+  subgroup: "同率どうし",
+  manual: "本部判断",
+};
+/** 順位の基準のうち、集計の列の下に値を出すもの（列・率か差か） */
+const CRITERIA_COLUMN = {
+  teamDiff: ["wins", "diff"],
+  teamRate: ["wins", "rate"],
+  matchDiff: ["matches", "diff"],
+  matchRate: ["matches", "rate"],
+  gameDiff: ["games", "diff"],
+  gameRate: ["games", "rate"],
+  pointDiff: ["points", "diff"],
+  pointRate: ["points", "rate"],
+};
+const reasonText = reason => (reason ? REASON_TEXT[reason] || RANK_CRITERIA[reason] || "" : "");
 
 /**
- * ctx: { getIndex, getState, runOp, el, icon, formatMinute, clockText }
+ * ctx: { getIndex, getState, runOp, formatMinute, clockText, toast }
  * 戻り値：{ render(), open(fixtureId), scoreText(fixtureId), canEnter(fixtureId) }
  */
 export function createResultsUi(ctx) {
   const $ = id => document.getElementById(id);
-  const { el } = ctx;
-  let leagueId = null; // 順位表で見ているリーグ
+  let divisionId = null; // 見ている部（1段目の切り替え）
+  let leagueId = null; // 順位表で見ているリーグ（2段目でリーグを選んでいるときだけ）
+  let pick = null; // 2段目で選んでいるもの（リーグID か "@finals"・"@others"）
+  const lastPick = new Map(); // 部ごとに前に見ていたもの（部を切り替えて戻ったとき、それを出す）
   let editing = null; // 結果を入れている対戦のID
   let ranking = null; // { leagueId, teams } 順位を決めている同率のチーム
 
@@ -61,6 +87,7 @@ export function createResultsUi(ctx) {
 
   $("result-form").addEventListener("change", onFormChange);
   $("rd-clear").addEventListener("click", clearResult);
+  $("rd-clear").prepend(icon("undo"));
   $("rank-form").addEventListener("submit", submitRank);
   $("rc-form").addEventListener("submit", submitConfirm);
   $("rs-form").addEventListener("submit", submitSettings);
@@ -73,11 +100,12 @@ export function createResultsUi(ctx) {
     const state = ctx.getState();
     if (!index) return;
     renderMissing(index, state);
-    renderLeagueTabs(index);
+    renderSwitch(index);
     renderLegend();
     renderStandings(index, state);
     renderFinals(index, state);
     renderOthers(index, state);
+    applyPick();
   }
 
   /** 終了して結果がまだの対戦（終わった順） */
@@ -99,36 +127,92 @@ export function createResultsUi(ctx) {
     const li = el("li");
     const btn = el("button", "order-row rs-row");
     btn.type = "button";
+    // 部の色は試合名の頭の小さい丸だけに使う
+    btn.style.setProperty("--div-color", divisionColor(index, f.divisionId));
     const p = effectivePlacement(f, fixtureState(state, f.id));
     btn.appendChild(el("span", "order-when", p ? `${ctx.formatMinute(p.startMinute)} ${index.courts.get(p.courtId)?.name ?? ""}コート` : "未配置"));
-    btn.appendChild(el("span", "order-name", fixtureLabel(f)));
+    btn.appendChild(el("span", "order-name rs-fname", fixtureLabel(f)));
     const names = participantsOf(f, fixtureState(state, f.id)).slice(0, 2).map(x => participantLabel(index, x));
     const score = scoreText(f.id);
     btn.appendChild(el("span", "order-teams", score ? `${names[0]}　${score}　${names[1]}` : names.join(" 対 ")));
+    // チームが決まっていない対戦（オープン戦の「本部決定」など）は、決め方を案内する
+    const why = canEnter(f.id);
+    if (why) {
+      btn.classList.add("undecided");
+      btn.appendChild(el("span", "order-progress", UNDECIDED_NOTE));
+    }
     btn.addEventListener("click", () => open(f.id));
     li.appendChild(btn);
     return li;
   }
 
-  /** リーグの切り替え（部の色の丸＋「1部 Aリーグ」） */
-  function renderLeagueTabs(index) {
-    const leagues = [...index.leagues.values()].filter(l => [...index.fixtures.values()].some(f => f.leagueId === l.id));
-    if (!leagues.some(l => l.id === leagueId)) leagueId = leagues[0]?.id ?? null;
-    const box = $("rs-leagues");
-    box.replaceChildren(...leagues.map(l => {
+  /**
+   * 表示の切り替え（2段。docs/11 2026-12-07）。
+   * 1段目：部（部の色の丸＋部の名前、名前の昇順）。
+   * 2段目：その部のリーグ・「トーナメント」・「そのほか」。押したものを下に出す。
+   * 並べるものが1つだけの部では2段目を出さず、その1つを出す。部を切り替えて戻ると、前に見ていたものを出す
+   */
+  function renderSwitch(index) {
+    const fixtures = [...index.fixtures.values()];
+    const divisions = sortedDivisionIds(index).filter(id => fixtures.some(f => f.divisionId === id));
+    if (!divisions.includes(divisionId)) divisionId = divisions[0] ?? null;
+    const kindOf = f => index.stages.get(f.stageId)?.kind;
+    const mine = fixtures.filter(f => f.divisionId === divisionId);
+    // 2段目に並べるもの：{ key（リーグID か "@finals"・"@others"）, label }
+    const items = [...index.leagues.values()]
+      .filter(l => l.divisionId === divisionId && mine.some(f => f.leagueId === l.id))
+      .sort((a, b) => compareNames(a.name, b.name))
+      .map(l => ({ key: l.id, label: l.name }));
+    if (mine.some(f => isBracket(index, f))) items.push({ key: "@finals", label: "トーナメント" });
+    if (mine.some(f => !isBracket(index, f) && (kindOf(f) !== "league" || !f.leagueId))) items.push({ key: "@others", label: "そのほか" });
+    if (!items.some(it => it.key === pick)) {
+      const last = lastPick.get(divisionId);
+      pick = items.some(it => it.key === last) ? last : items[0]?.key ?? null;
+    }
+    if (pick) lastPick.set(divisionId, pick);
+    leagueId = pick && !pick.startsWith("@") ? pick : null;
+
+    $("rs-divisions").replaceChildren(...divisions.map(id => {
       const b = el("button", "rs-league");
       b.type = "button";
-      b.setAttribute("aria-pressed", l.id === leagueId ? "true" : "false");
-      b.style.setProperty("--div-color", divisionColor(index, l.divisionId));
+      b.setAttribute("aria-pressed", id === divisionId ? "true" : "false");
+      b.style.setProperty("--div-color", divisionColor(index, id));
       b.appendChild(el("span", "pl-division-dot"));
-      b.appendChild(document.createTextNode(`${index.divisions.get(l.divisionId)?.name ?? ""} ${l.name}`.trim()));
+      b.appendChild(document.createTextNode(index.divisions.get(id)?.name ?? ""));
       b.addEventListener("click", () => {
-        leagueId = l.id;
+        if (id === divisionId) return;
+        divisionId = id;
+        pick = null;
         render();
       });
       return b;
     }));
-    $("rs-standings-box").hidden = !leagues.length;
+    const sub = $("rs-leagues");
+    sub.hidden = items.length < 2;
+    sub.replaceChildren(...items.map(it => {
+      const b = el("button", "rs-league rs-sub");
+      b.type = "button";
+      b.setAttribute("aria-pressed", it.key === pick ? "true" : "false");
+      b.textContent = it.label;
+      b.addEventListener("click", () => {
+        if (it.key === pick) return;
+        pick = it.key;
+        render();
+      });
+      return b;
+    }));
+    $("rs-switch").hidden = !divisions.length;
+  }
+
+  /**
+   * 2段目で選んだものを出す。リーグのときは下にその部のトーナメントとそのほかの対戦も続け、
+   * 「トーナメント」「そのほか」のときはそれだけを出す
+   */
+  function applyPick() {
+    $("rs-standings-box").hidden = !leagueId;
+    if (leagueId) return;
+    if (pick !== "@finals") $("rs-finals-box").hidden = true;
+    if (pick !== "@others") $("rs-others-box").hidden = true;
   }
 
   /** 星取表の凡例（欄の見本を並べる。説明文の代わり） */
@@ -145,7 +229,7 @@ export function createResultsUi(ctx) {
     box.append(
       sample("mark", s => s.append(el("span", "rs-mark", "○")), "勝ち"),
       sample("mark", s => s.append(el("span", "rs-mark", "●")), "負け"),
-      sample("running", s => s.append(ctx.icon("play")), "進行中（開始時刻）"),
+      sample("running", s => s.append(icon("play")), "進行中（開始時刻）"),
     );
   }
 
@@ -181,15 +265,21 @@ export function createResultsUi(ctx) {
       tr.appendChild(name);
       s.teams.forEach(o => tr.appendChild(vsCell(index, state, s.fixtures, t, o)));
       const st = row.stats;
-      tr.appendChild(el("td", "rs-num", String(st.wins)));
+      tr.appendChild(numCell(String(st.wins), criteriaValues(st, "wins", criteria)));
       tr.appendChild(el("td", "rs-num", String(st.losses)));
-      tr.appendChild(el("td", "rs-num", `${st.matches[0]}-${st.matches[1]}`));
-      tr.appendChild(el("td", "rs-num", `${st.games[0]}-${st.games[1]}`));
-      tr.appendChild(el("td", "rs-num", `${st.points[0]}-${st.points[1]}`));
+      tr.appendChild(numCell(`${st.matches[0]}-${st.matches[1]}`, criteriaValues(st, "matches", criteria)));
+      tr.appendChild(numCell(`${st.games[0]}-${st.games[1]}`, criteriaValues(st, "games", criteria)));
+      tr.appendChild(numCell(`${st.points[0]}-${st.points[1]}`, criteriaValues(st, "points", criteria)));
       // 順位は本部が確定するまで出さない（途中の順位は出さない。docs/11）。確定のあとは確定した順位
       const fixed = conf.confirmed ? conf.confirmed.ranks[t] : null;
       const rank = el("td", "rs-rank" + (fixed ? "" : " none"), fixed ? String(fixed) : "－");
       rank.title = fixed ? `確定した順位（${ctx.clockText(conf.confirmed.at)}）` : "順位は「順位を確定」すると出ます";
+      // 決め手は、今の結果での順位が確定した順位と同じときだけ出す（確定のあとで結果が変わったときは出さない）
+      const why = fixed && row.rank === fixed ? reasonText(row.reason) : "";
+      if (why) {
+        rank.appendChild(el("span", "rs-rank-why", why));
+        rank.title += `。決め手：${why}`;
+      }
       tr.appendChild(rank);
       return tr;
     });
@@ -201,23 +291,94 @@ export function createResultsUi(ctx) {
     renderTies(index, state, s);
   }
 
-  /** 対戦の欄（行のチームから見た結果）。同じチームどうしは斜線 */
+  /**
+   * 集計の欄（「6-3」など）。順位の基準に使う率・差があれば下に小さく出す（例：66.7%・+3）。
+   * 押すと計算式（6 ÷ 9 ＝ 66.7%）に切り替わる（iPadではマウスを乗せられないため）
+   */
+  function numCell(text, values) {
+    const td = el("td", "rs-num", text);
+    for (const v of values) {
+      const b = el("button", "rs-crit", v.short);
+      b.type = "button";
+      b.title = `${v.label}：${v.formula}`;
+      b.setAttribute("aria-label", `${v.label} ${v.formula}`);
+      b.addEventListener("click", () => {
+        const open = b.classList.toggle("open");
+        b.textContent = open ? v.formula : v.short;
+      });
+      td.appendChild(b);
+    }
+    return td;
+  }
+
+  /**
+   * 列（wins・matches・games・points）に出す順位の基準の値（基準の順）。
+   * 数の基準は欄の数字そのものなので出さない。結果のないチームも出さない
+   */
+  function criteriaValues(st, column, criteria) {
+    if (!st.played) return [];
+    const pair = {
+      wins: [st.wins, st.losses],
+      matches: st.matches,
+      games: st.games,
+      points: st.points,
+    }[column];
+    const out = [];
+    for (const c of criteria) {
+      const kind = CRITERIA_COLUMN[c];
+      if (!kind || kind[0] !== column) continue;
+      if (kind[1] === "diff") {
+        const d = pair[0] - pair[1];
+        const short = d > 0 ? `+${d}` : d < 0 ? `−${-d}` : "0";
+        out.push({ label: RANK_CRITERIA[c], short, formula: `${pair[0]} − ${pair[1]} ＝ ${short}` });
+      } else {
+        // 率の分母：チーム勝率は結果の入った対戦の数（引き分けも入る）、ほかは取った＋取られた
+        const n = pair[0];
+        const den = column === "wins" ? st.played : pair[0] + pair[1];
+        const short = den ? `${(n / den * 100).toFixed(1)}%` : "－";
+        out.push({ label: RANK_CRITERIA[c], short, formula: `${n} ÷ ${den} ＝ ${short}` });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 対戦の欄（行のチームから見た結果）。同じチームどうしは斜線。
+   * 同じ2チームの対戦が2つ以上ある（リーグを二巡する）ときは、欄の中に対戦ごとのボタンを並べる
+   */
   function vsCell(index, state, fixtures, t, o) {
     if (t === o) return el("td", "rs-vs self");
-    const f = fixtures.find(x => {
+    const found = fixtures.filter(x => {
       const teams = participantsOf(x, fixtureState(state, x.id)).slice(0, 2).map(p => p.teamId);
       return teams.includes(t) && teams.includes(o);
     });
     const td = el("td", "rs-vs");
-    if (!f) return td;
+    if (!found.length) return td;
+    if (found.length === 1) {
+      // 進行中の欄はタイムテーブルと同じ淡い青にする（状態の色をそろえる）
+      td.classList.add(fixtureState(state, found[0].id).progress);
+      td.appendChild(vsButton(index, state, found[0], t));
+      return td;
+    }
+    td.classList.add("multi");
+    const order = f => [Number(f.displayNumber) || 0, f.startMinute ?? 0];
+    found.sort((a, b) => order(a)[0] - order(b)[0] || order(a)[1] - order(b)[1]);
+    for (const f of found) {
+      const btn = vsButton(index, state, f, t);
+      btn.classList.add(`is-${fixtureState(state, f.id).progress}`);
+      td.appendChild(btn);
+    }
+    return td;
+  }
+
+  /** 対戦の欄の中のボタン（1つの対戦）。押すと結果入力を開く */
+  function vsButton(index, state, f, t) {
     const fs = fixtureState(state, f.id);
-    // 進行中の欄はタイムテーブルと同じ淡い青にする（状態の色をそろえる）
-    td.classList.add(fs.progress);
     const r = fixtureResult(index, state, f.id);
     const btn = el("button", "rs-vs-btn");
     btn.type = "button";
     btn.title = `${fixtureLabel(f)}（${PROGRESS_TEXT[fs.progress]}）：結果を${r ? "直す" : "入れる"}`;
-    // 試合番号（タイムテーブルの「1部Aリーグ 5」の番号）を欄の左上に小さく
+    // 試合番号を欄の左上に小さく
     btn.appendChild(el("span", "rs-fno", String(f.displayNumber ?? "")));
     const main = el("span", "rs-main");
     if (r) {
@@ -227,11 +388,10 @@ export function createResultsUi(ctx) {
       main.appendChild(el("span", "rs-mark", mark));
       main.appendChild(el("span", "rs-score", `${r.matchWins[side]}-${r.matchWins[1 - side]}`));
     } else {
-      // 結果がないときは状態を文字で出す（空欄だけでは開始前か分からないため）。
-      // 進行中はタイムテーブルと同じ「▶12:03〜」（実際の開始時刻）
+      // 結果がないときは状態を文字で出す（進行中はタイムテーブルと同じ「▶12:03〜」）
       btn.classList.add(fs.progress === PROGRESS.finished ? "missing" : fs.progress === PROGRESS.inProgress ? "running" : "empty");
       if (fs.progress === PROGRESS.inProgress && fs.actualStart) {
-        main.appendChild(ctx.icon("play"));
+        main.appendChild(icon("play"));
         main.appendChild(document.createTextNode(`${ctx.clockText(fs.actualStart)}〜`));
       } else {
         main.textContent = fs.progress === PROGRESS.finished ? "未入力" : PROGRESS_TEXT[fs.progress];
@@ -239,8 +399,7 @@ export function createResultsUi(ctx) {
     }
     btn.appendChild(main);
     btn.addEventListener("click", () => open(f.id));
-    td.appendChild(btn);
-    return td;
+    return btn;
   }
 
   /** 見出しの右：結果の数・確定の状態と、確定・取り消しのボタン */
@@ -248,12 +407,6 @@ export function createResultsUi(ctx) {
     const st = $("rs-league-state");
     const box = $("rs-confirm");
     box.replaceChildren();
-    const button = (label, cls, onClick) => {
-      const b = el("button", cls, label);
-      b.type = "button";
-      b.addEventListener("click", onClick);
-      return b;
-    };
     if (conf.confirmed) {
       const c = conf.confirmed;
       // 一部の順位だけ確定したときは、どの順位かを出す
@@ -268,7 +421,7 @@ export function createResultsUi(ctx) {
         // 残りの順位を確定する
         box.appendChild(button("順位を確定", s.complete ? "btn-primary btn-small" : "btn-outline btn-small", () => confirmRanks(s)));
       }
-      box.appendChild(button("確定を取り消す", "btn-text small", unconfirm));
+      box.appendChild(button("確定を取り消す", "btn-text small", unconfirm, "undo"));
     } else {
       st.textContent = `結果 ${s.played}／${s.total}対戦・順位は未確定`;
       st.className = "rs-league-state";
@@ -278,8 +431,8 @@ export function createResultsUi(ctx) {
   }
 
   /**
-   * 順位を確定する：決まった順位を選ぶ画面を開く（docs/11）。
-   * 確定ずみの順位は選んだ状態で出す。まだ確定していなければ、全対戦が終わっているときだけ全部を選んでおく
+   * 順位を確定する画面を開く（docs/11）。確定ずみの順位は選んだ状態で出し、
+   * 未確定なら全対戦が終わっているときだけ全部を選んでおく
    */
   function confirmRanks(s) {
     const index = ctx.getIndex();
@@ -330,7 +483,11 @@ export function createResultsUi(ctx) {
     const conf = rankConfirmation(index, state, leagueId, s);
     const op = { type: "rankConfirm", leagueId, confirm: true, positions };
     const name = t => index.teams.get(t)?.name ?? t;
-    const ask = positions.map(r => `${r}位　${s.teams.filter(t => s.rows.get(t).rank === r).map(name).join("・")}`);
+    const ask = positions.map(r => {
+      const teams = s.teams.filter(t => s.rows.get(t).rank === r);
+      const why = teams.length === 1 ? reasonText(s.rows.get(teams[0]).reason) : "";
+      return `${r}位　${teams.map(name).join("・")}${why ? `（${why}）` : ""}`;
+    });
     for (const r of conf.positions) if (!positions.includes(r)) ask.push(`${r}位の確定を外します。`);
     // 確定で空きの枠に入るチーム（入っていたチームが変わるものは警告に出る）
     const trial = applyOp(index, state, op, new Date().toISOString(), { force: true });
@@ -372,10 +529,8 @@ export function createResultsUi(ctx) {
     return Boolean(kind) && kind !== "league" && kind !== "open";
   }
 
-  /** 見ているリーグの部のトーナメント。勝者の枠でつながる順に左から列に並べる */
+  /** 見ている部のトーナメント。勝者の枠でつながる順に左から列に並べる */
   function renderFinals(index, state) {
-    const league = leagueId ? index.leagues.get(leagueId) : null;
-    const divisionId = league ? league.divisionId : null;
     const fixtures = [...index.fixtures.values()].filter(f => isBracket(index, f) && f.divisionId === divisionId);
     $("rs-finals-box").hidden = !fixtures.length;
     if (!fixtures.length) return;
@@ -466,7 +621,7 @@ export function createResultsUi(ctx) {
     let when;
     if (fs.progress === PROGRESS.inProgress && fs.actualStart) {
       when = el("span", "rs-bk-when running");
-      when.append(ctx.icon("play"), document.createTextNode(`${ctx.clockText(fs.actualStart)}〜`));
+      when.append(icon("play"), document.createTextNode(`${ctx.clockText(fs.actualStart)}〜`));
     } else {
       when = el("span", "rs-bk-when", fs.progress === PROGRESS.finished ? "終了" : p ? `${ctx.formatMinute(p.startMinute)} ${index.courts.get(p.courtId)?.name ?? ""}コート` : "未配置");
     }
@@ -500,15 +655,11 @@ export function createResultsUi(ctx) {
     const box = $("rs-ties");
     box.replaceChildren();
     const name = t => index.teams.get(t)?.name ?? t;
-    // 本部の判断が要るのは順位が決まるときだけ。途中は対戦数がそろわず同率になりやすいので、
-    // リーグの全対戦の結果がそろってから出す（それまでは同じ順位のまま表に出す）
+    // 同率の判断は、リーグの全対戦の結果がそろってから出す（途中は同率になりやすいため）
     for (const g of s.complete ? s.unresolved : []) {
       const p = el("div", "rs-tie");
       p.appendChild(el("span", null, `同率で順位が決まりません：${g.map(name).join("・")}`));
-      const b = el("button", "btn-outline btn-small", "順位を決める");
-      b.type = "button";
-      b.addEventListener("click", () => openRank(s, g));
-      p.appendChild(b);
+      p.appendChild(button("順位を決める", "btn-outline btn-small", () => openRank(s, g)));
       box.appendChild(p);
     }
     const decisions = (state.rankDecisions && state.rankDecisions[leagueId]) || {};
@@ -521,23 +672,25 @@ export function createResultsUi(ctx) {
       const chain = order.map((t, i) => (i ? (d.ranks[t] === d.ranks[order[i - 1]] ? " ＝ " : " → ") : "") + name(t)).join("");
       p.appendChild(el("span", null, `本部が決めた順位：${chain}`));
       if (!used) p.appendChild(el("span", "rs-stale", "（今の成績では使っていません）"));
-      const b = el("button", "btn-text small", "取り消す");
-      b.type = "button";
-      b.addEventListener("click", () => ctx.runOp(
+      p.appendChild(button("取り消す", "btn-text small", () => ctx.runOp(
         { type: "rankSet", leagueId, teams: d.teams, ranks: null },
         { title: "本部が決めた順位を取り消しますか？", ask: ["取り消すと、同率のチームは同じ順位に戻ります。"], success: "順位の判断を取り消しました。" },
-      ));
-      p.appendChild(b);
+      ), "undo"));
       box.appendChild(p);
     }
   }
 
-  /** リーグ戦でもトーナメントでもない対戦（オープン戦など）の結果 */
+  /**
+   * リーグ戦でもトーナメントでもない対戦（オープン戦など）の結果。見ている部の分だけ。
+   * 開始前の対戦も含め、試合番号の順に並べる
+   */
   function renderOthers(index, state) {
     const rows = [...index.fixtures.values()]
+      .filter(f => f.divisionId === divisionId)
       .filter(f => !isBracket(index, f) && (index.stages.get(f.stageId)?.kind !== "league" || !f.leagueId))
-      .filter(f => fixtureState(state, f.id).progress !== PROGRESS.notStarted || fixtureState(state, f.id).result);
+      .sort((a, b) => (Number(a.displayNumber) || 0) - (Number(b.displayNumber) || 0));
     $("rs-others-box").hidden = !rows.length;
+    $("rs-others-name").textContent = `${index.divisions.get(divisionId)?.name ?? ""} そのほかの対戦（オープン戦など）`.trim();
     $("rs-others").replaceChildren(...rows.map(f => fixtureRow(index, state, f)));
   }
 
@@ -559,7 +712,10 @@ export function createResultsUi(ctx) {
     const index = ctx.getIndex();
     const state = ctx.getState();
     const why = canEnter(fixtureId);
-    if (why) return;
+    if (why) {
+      ctx.toast(`${why}。${UNDECIDED_NOTE}`, true);
+      return;
+    }
     const f = index.fixtures.get(fixtureId);
     const fs = fixtureState(state, fixtureId);
     editing = fixtureId;
@@ -567,7 +723,7 @@ export function createResultsUi(ctx) {
     const teams = participantsOf(f, fs).slice(0, 2).map(p => p.teamId);
     $("rd-title").textContent = fixtureLabel(f);
     const p = effectivePlacement(f, fs);
-    // 状態はタイムテーブルと同じ色のラベルにする（進行中＝淡い青、終了＝灰）。進行中に入れるときに気づけるように
+    // 状態はタイムテーブルと同じ色のラベル（進行中に入れるときに気づけるように）
     const sub = $("rd-sub");
     sub.replaceChildren(
       el("span", `rd-state ${fs.progress}`, PROGRESS_TEXT[fs.progress]),
@@ -602,9 +758,8 @@ export function createResultsUi(ctx) {
   }
 
   /**
-   * 点数の欄を半角数字だけにする。ブラウザから日本語入力を切り替えることはできないため、
-   * 日本語入力がオンのまま数字を打ったら、その場で確定させて（いったん外して戻す）半角に直す。
-   * iPad などは inputMode="numeric" で数字のキーボードが出る
+   * 点数の欄を半角数字だけにする。日本語入力がオンのまま打ったら、その場で確定させて半角に直す
+   * （ブラウザから日本語入力は切り替えられないため）。iPad などは inputMode="numeric" で数字のキーボード
    */
   function halfWidthDigits(input) {
     const fix = () => {
@@ -746,8 +901,8 @@ export function createResultsUi(ctx) {
   }
 
   /**
-   * 打ち切りの段階（結果の設定）では、チームの勝敗が決まった後のマッチを自動で「未実施」にする。
-   * 点数を入れたマッチ・手で種類を選んだマッチは変えない。前のマッチが直って勝敗が決まらなくなったら「通常」に戻す
+   * 打ち切りの段階では、勝敗が決まった後のマッチを自動で「未実施」にする。
+   * 点数を入れた・手で種類を選んだマッチは変えない。勝敗が決まらなくなったら「通常」に戻す
    */
   function autoStop(rules) {
     const boxes = [...$("rd-matches").querySelectorAll(".rd-match")];
@@ -929,8 +1084,15 @@ export function createResultsUi(ctx) {
       }
       sel.value = s.criteria[i] || "";
       label.appendChild(sel);
+      // 選んだ基準の計算式（選び直すと変わる）
+      const formula = el("span", "rs-formula");
+      const showFormula = () => { formula.textContent = RANK_CRITERIA_FORMULA[sel.value] || ""; };
+      sel.addEventListener("change", showFormula);
+      showFormula();
+      label.appendChild(formula);
       box.appendChild(label);
     }
+    $("rs-counting").replaceChildren(...RANK_COUNTING_NOTE.map(t => el("li", null, t)));
     $("rs-errors").replaceChildren();
     $("rs-dialog").showModal();
   }
