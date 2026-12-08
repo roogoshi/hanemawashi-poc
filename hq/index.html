@@ -266,11 +266,11 @@
       <label>差し替える枠 <select id="td-side"></select></label>
       <label>差替え後のチーム <select id="td-team"></select></label>
       <label>理由（任意） <input type="text" id="td-reason" class="text-input" maxlength="100" placeholder="例：棄権のため"></label>
-      <p class="hint">差し替えると、前のチームのオーダーは無効になります（内容は履歴に残ります）。開始前の対戦だけ差し替えられます。</p>
+      <p class="hint">差し替えると、前のチームのオーダーは無効になります（内容は履歴に残ります）。開始前の対戦だけ差し替えられます。差し替えた枠は「元の枠に戻す」（「本部決定」の枠は「未定に戻す」）で戻せます。</p>
       <div id="td-history"></div>
       <ul id="td-errors" class="msg-list error"></ul>
       <div class="row dlg-actions">
-        <button type="submit" value="ok" class="btn-primary">差し替える</button>
+        <button type="submit" value="ok" class="btn-primary" id="td-ok">差し替える</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
       </div>
     </form>

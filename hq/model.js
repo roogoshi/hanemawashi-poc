@@ -997,6 +997,7 @@ export function applyTeamSet(index, state, op, now, options = {}) {
   const parts = participantsOf(f, fs);
   const side = Number(op.side);
   if (!Number.isInteger(side) || side < 0 || side >= parts.length) return { ok: false, errors: ["差し替える枠が正しくありません。"], warnings: [] };
+  if (op.revert) return revertTeamSlot(index, state, f, fs, parts, side, op, now, options);
   const team = index.teams.get(String(op.teamId || ""));
   if (!team) return { ok: false, errors: ["差し替え先のチームが見つかりません。"], warnings: [] };
   const reason = typeof op.reason === "string" ? op.reason.trim().slice(0, 100) : "";
@@ -1041,6 +1042,61 @@ export function applyTeamSet(index, state, op, now, options = {}) {
   const detail = { side, from: fromTeamId, to: team.id, reason };
   if (voided) detail.voidedOrder = voided;
   if (warnings.length > 1) detail.warnings = warnings.slice(1);
+  return { ok: true, state: commit(next, "teamSet", [f.id], detail, now), warnings, voidedTeamId: voided ? fromTeamId : null, voidedOrders: voided ? [{ fixtureId: f.id, teamId: fromTeamId }] : [] };
+}
+
+/** 本部が差し替えた枠か（順位・結果から自動で入ったチームは差し替えではない） */
+export function isTeamReplaced(fs, side) {
+  const cur = fs && fs.teams && fs.teams[side];
+  return Boolean(cur) && cur !== (fs.autoTeams && fs.autoTeams[side]);
+}
+
+/**
+ * 本部が差し替えた枠を、JSONの元の枠に戻す（op.revert。docs/11）。
+ * - 「本部決定」の枠は未定に、「Aリーグ1位」などの枠は順位・結果から自動で決まるチーム（決まらなければ未定）に、チームの枠は元のチームに戻す。
+ * - 外れるチームのオーダーは、差し替えと同じく無効にして対戦の履歴に残す。
+ */
+function revertTeamSlot(index, state, f, fs, parts, side, op, now, options) {
+  const label = fixtureLabel(f);
+  if (!isTeamReplaced(fs, side)) return { ok: false, errors: ["この枠は本部が差し替えていないので、元に戻すものがありません。"], warnings: [] };
+  const original = list(f.participants)[side];
+  const isSlot = original && (original.type === "leagueRank" || original.type === "fixtureOutcome");
+  const toTeamId = original && original.type === "team" ? original.teamId : isSlot ? resolveSlot(index, state, original) : null;
+  if (toTeamId && parts.some((p, i) => i !== side && p.type === "team" && p.teamId === toTeamId)) {
+    return { ok: false, errors: [`戻すと「${index.teams.get(toTeamId)?.name ?? toTeamId}」が相手側と同じになるため、元に戻せません。`], warnings: [] };
+  }
+  const reason = typeof op.reason === "string" ? op.reason.trim().slice(0, 100) : "";
+  const current = parts[side];
+  const fromTeamId = current.teamId;
+  const toText = toTeamId ? `「${index.teams.get(toTeamId)?.name ?? toTeamId}」` : `未定（${participantLabel(index, original)}）`;
+  const warnings = [`「${label}」の「${participantLabel(index, current)}」を外し、${toText}に戻します。`];
+  const voided = toTeamId === fromTeamId ? null : orderOf(state, f.id, fromTeamId);
+  if (voided) {
+    warnings.push(`${index.teams.get(fromTeamId)?.name ?? fromTeamId}のオーダー（${ORDER_STATUS_LABEL[voided.status]}）は無効になります。内容は履歴に残ります。`);
+  }
+  if (!options.force) return { ok: false, needsConfirm: true, errors: [], warnings };
+
+  const next = voided ? putOrder(state, f.id, fromTeamId, null) : clone(state);
+  const nfs = { ...fixtureState(next, f.id) };
+  const teams = { ...(nfs.teams || {}) };
+  const autos = { ...(nfs.autoTeams || {}) };
+  if (isSlot && toTeamId) {
+    teams[side] = toTeamId;
+    autos[side] = toTeamId;
+  } else {
+    delete teams[side];
+    delete autos[side];
+  }
+  if (Object.keys(teams).length) nfs.teams = teams;
+  else delete nfs.teams;
+  if (Object.keys(autos).length) nfs.autoTeams = autos;
+  else delete nfs.autoTeams;
+  const entry = { at: now, side, from: fromTeamId, fromLabel: participantLabel(index, current), to: toTeamId, reason, revert: true };
+  if (voided) entry.voidedOrder = voided;
+  nfs.teamHistory = [...list(nfs.teamHistory), entry];
+  next.fixtures[f.id] = nfs;
+  const detail = { side, from: fromTeamId, to: toTeamId, reason, revert: true };
+  if (voided) detail.voidedOrder = voided;
   return { ok: true, state: commit(next, "teamSet", [f.id], detail, now), warnings, voidedTeamId: voided ? fromTeamId : null, voidedOrders: voided ? [{ fixtureId: f.id, teamId: fromTeamId }] : [] };
 }
 

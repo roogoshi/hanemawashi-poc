@@ -618,7 +618,8 @@ function renderLog() {
     }
     if (entry.op === "teamSet" && entry.detail) {
       const name = id => (id ? index.teams.get(id)?.name ?? id : "未確定の枠");
-      text += `（${name(entry.detail.from)} → ${name(entry.detail.to)}${entry.detail.reason ? `、${entry.detail.reason}` : ""}）`;
+      const note = [entry.detail.revert ? "元に戻す" : "", entry.detail.reason || ""].filter(Boolean).map(t => `、${t}`).join("");
+      text += `（${name(entry.detail.from)} → ${name(entry.detail.to)}${note}）`;
     }
     if (entry.op === "printMark" && entry.detail && entry.detail.how === "handwritten") text += "（手書きで補った）";
     if (entry.op === "resultSet" && entry.detail && entry.detail.score) text += `（${entry.detail.score}${entry.detail.before ? "、修正" : ""}）`;

@@ -3,6 +3,7 @@
 import {
   fixtureLabel,
   fixtureState,
+  isTeamReplaced,
   participantLabel,
   participantsOf,
   sortedDivisionIds,
@@ -14,12 +15,16 @@ import { compareNames, el, option } from "./ui.js";
  * ctx: { getIndex, getState, runOp, clockText }
  * 戻り値：{ open(fixtureId) }
  */
+// 「元の枠に戻す」の選択肢の値（チームIDと重ならない）
+const REVERT = "__revert__";
+
 export function createTeamsUi(ctx) {
   const $ = id => document.getElementById(id);
   let openId = null;
 
   $("team-form").addEventListener("submit", submit);
   $("td-side").addEventListener("change", fillTeams);
+  $("td-team").addEventListener("change", okLabel);
 
   /** side を渡すと、その枠を選んだ状態で開く（ダブルクリックで「本部決定」の枠を決めるとき） */
   function open(fixtureId, side = 0) {
@@ -41,8 +46,9 @@ export function createTeamsUi(ctx) {
       history.appendChild(el("p", "hint", "この対戦の差し替えの履歴"));
       const ul = el("ul", "msg-list");
       for (const h of fs.teamHistory) {
-        const to = h.to ? index.teams.get(h.to)?.name ?? h.to : "空き";
-        ul.appendChild(el("li", null, `${ctx.clockText(h.at)} ${h.fromLabel} → ${to}${h.reason ? `（${h.reason}）` : ""}`));
+        const to = h.to ? index.teams.get(h.to)?.name ?? h.to : "未定";
+        const note = [h.revert ? "元に戻す" : "", h.reason || ""].filter(Boolean).join("、");
+        ul.appendChild(el("li", null, `${ctx.clockText(h.at)} ${h.fromLabel} → ${to}${note ? `（${note}）` : ""}`));
       }
       history.appendChild(ul);
     }
@@ -64,17 +70,26 @@ export function createTeamsUi(ctx) {
     return ranks;
   }
 
-  /** 差し替え先の候補：部ごとにまとめ、選んだ枠の今のチームと相手側のチームは外す */
+  /** 差し替え先の候補：部ごとにまとめ、選んだ枠の今のチームと相手側のチームは外す。
+   * 本部が差し替えた枠なら、先頭に「元の枠に戻す」（「本部決定」なら未定に戻る。docs/11） */
   function fillTeams() {
     const index = ctx.getIndex();
     const f = index.fixtures.get(openId);
     if (!f) return;
     const state = ctx.getState();
-    const parts = participantsOf(f, fixtureState(state, openId));
+    const fs = fixtureState(state, openId);
+    const parts = participantsOf(f, fs);
     const ranks = confirmedRanks(index, state);
     const taken = new Set(parts.filter(p => p.type === "team").map(p => p.teamId));
     const sel = $("td-team");
     sel.replaceChildren(option("", "チームを選ぶ"));
+    const side = Number($("td-side").value);
+    if (isTeamReplaced(fs, side)) {
+      const original = (f.participants || [])[side];
+      const text = original && original.type === "undecided" ? "未定に戻す" : "元の枠に戻す";
+      sel.appendChild(option(REVERT, `${text}（${participantLabel(index, original)}）`));
+    }
+    okLabel();
     const byDivision = new Map();
     for (const team of index.teams.values()) {
       if (taken.has(team.id)) continue;
@@ -101,6 +116,11 @@ export function createTeamsUi(ctx) {
     }
   }
 
+  /** 保存ボタンの文字：「元の枠に戻す」を選んだら「元に戻す」 */
+  function okLabel() {
+    $("td-ok").textContent = $("td-team").value === REVERT ? "元に戻す" : "差し替える";
+  }
+
   async function submit(event) {
     if (event.submitter && event.submitter.value === "cancel") return;
     event.preventDefault();
@@ -110,11 +130,16 @@ export function createTeamsUi(ctx) {
       return;
     }
     const index = ctx.getIndex();
+    const revert = teamId === REVERT;
+    const label = fixtureLabel(index.fixtures.get(openId));
+    const op = { type: "teamSet", fixtureId: openId, side: Number($("td-side").value), reason: $("td-reason").value };
+    if (revert) op.revert = true;
+    else op.teamId = teamId;
     const ok = await ctx.runOp(
-      { type: "teamSet", fixtureId: openId, side: Number($("td-side").value), teamId, reason: $("td-reason").value },
+      op,
       {
-        title: "チームを差し替えてよいですか？",
-        success: `「${fixtureLabel(index.fixtures.get(openId))}」のチームを「${index.teams.get(teamId)?.name ?? teamId}」に差し替えました。`,
+        title: revert ? "元の枠に戻してよいですか？" : "チームを差し替えてよいですか？",
+        success: revert ? `「${label}」の枠を元に戻しました。` : `「${label}」のチームを「${index.teams.get(teamId)?.name ?? teamId}」に差し替えました。`,
         errorBox: $("td-errors"),
       },
     );
