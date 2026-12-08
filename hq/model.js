@@ -655,7 +655,7 @@ export function checkOrderSettings(settings) {
   return errors;
 }
 
-/** 全選手（大会データに本部の追加・変更を重ねたもの。削除した選手も含む） */
+/** 全選手（大会データに本部の追加・変更を重ねたもの。欠場した選手も含む） */
 export function allPlayers(index, state) {
   const changes = (state && state.players) || {};
   const out = list(index.data.players).map(p => changes[p.id] || p);
@@ -664,13 +664,13 @@ export function allPlayers(index, state) {
   return out;
 }
 
-/** 選手1人（削除した選手も含む。オーダーの名前の表示に使う） */
+/** 選手1人（欠場した選手も含む。オーダーの名前の表示に使う） */
 export function playerOf(index, state, playerId) {
   const changed = state && state.players && state.players[playerId];
   return changed || list(index.data.players).find(p => p.id === playerId) || null;
 }
 
-/** チームの登録選手（削除した選手は除く）。登録順 */
+/** チームの登録選手（欠場した選手は除く）。登録順 */
 export function teamPlayers(index, state, teamId) {
   return allPlayers(index, state)
     .filter(p => p.teamId === teamId && !p.removed)
@@ -692,7 +692,7 @@ function canPlayFemale(p, settings) {
 
 /**
  * 参加者の画面に渡す大会データ。選手の年齢と運営向けの項目を外し、女性の枠に入れるか（asFemale）だけを残す。
- * state を渡すと本部の選手の追加・変更を重ねる（削除した選手は removed を付けて残す。提出済みオーダーの名前の表示用）。
+ * state を渡すと本部の選手の追加・変更を重ねる（欠場した選手は removed を付けて残す。提出済みオーダーの名前の表示用）。
  */
 export function publicData(data, settings, state) {
   const keep = [
@@ -915,9 +915,9 @@ export function ordersWithPlayer(index, state, playerId) {
 }
 
 /**
- * 選手の追加・変更・削除（本部のみ。削除は removed の印で、データは消さない）。op.player：{ id?（なければ追加）, teamId, name, gender, age, removed }
+ * 選手の追加・変更・欠場（本部のみ。欠場は removed の印で、データは消さない）。op.player：{ id?（なければ追加）, teamId, name, gender, age, removed }
  * - チームの移動はしない（別のチームに出るときは、そのチームに追加する）。
- * - 終了していない対戦のオーダーに入っている選手の性別・年齢を変える、削除する場合は警告（force で保存）。
+ * - 終了していない対戦のオーダーに入っている選手の性別・年齢を変える、欠場する場合は警告（force で保存）。
  * - 前の内容は履歴（log の detail.before）に残す。
  */
 export function applyPlayerSet(index, state, op, now, options = {}) {
@@ -963,7 +963,7 @@ export function applyPlayerSet(index, state, op, now, options = {}) {
     if (used.length) {
       const where = used.map(u => `「${fixtureLabel(u.fixture)}」`).join("・");
       warnings.push(after.removed && !before.removed
-        ? `${before.name}は提出済みのオーダー（${where}）に入っています。削除しても、そのオーダーは変わりません。必要ならオーダーを直してください。`
+        ? `${before.name}は提出済みのオーダー（${where}）に入っています。欠場しても、そのオーダーは変わりません。必要ならオーダーを直してください。`
         : `${before.name}は提出済みのオーダー（${where}）に入っています。性別・年齢を変えると、そのオーダーが大会の決まりに合わなくなることがあります。`);
     }
   }

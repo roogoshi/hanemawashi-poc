@@ -19,7 +19,7 @@ import {
   teamPlayers,
   validateOrder,
 } from "./model.js";
-import { button, el } from "./ui.js";
+import { button, comparePlayers, el } from "./ui.js";
 
 /**
  * ctx: { getIndex, getState, runOp, toast, formatMinute }
@@ -167,7 +167,7 @@ export function createOrderUi(ctx) {
     const index = ctx.getIndex();
     const state = ctx.getState();
     const wrap = el("div", "od-editor");
-    const players = teamPlayers(index, state, teamId);
+    const players = teamPlayers(index, state, teamId).sort(comparePlayers);
     const draft = editing.get(teamId); // 入力中の中身（作り直す前のもの）。なければ提出済みの中身から
     const selects = [];
     matches.forEach((m, i) => {

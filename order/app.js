@@ -26,6 +26,7 @@ import {
 } from "../hq/model.js";
 import { DEFAULT_GAS_URL } from "../hq/config.js";
 import { GasError, callGas } from "../hq/store.js";
+import { comparePlayers, icon } from "../hq/ui.js";
 
 const KEY_PREFIX = "hanemawashi:v1:order";
 const KEY_PUBLIC = `${KEY_PREFIX}:public`;
@@ -354,7 +355,8 @@ function renderOrderBox(f, fs) {
       status.appendChild(el("span", "label none", `提出期限（${minuteText(deadline)}）を過ぎました。本部に申し出てください。`));
     } else {
       if (deadline !== null) status.appendChild(el("span", "label", `提出期限 ${minuteText(deadline)}`));
-      const btn = el("button", "btn-primary btn-small order-submit", "オーダーを出す");
+      const btn = el("button", "btn-primary btn-small btn-icon order-submit", "オーダーを出す");
+      btn.prepend(icon("users")); // 本部のツールバーの「オーダー」と同じ印
       btn.type = "button";
       btn.addEventListener("click", () => openOrder(f.id));
       status.appendChild(btn);
@@ -401,7 +403,7 @@ function renderCopy(fixtureId, pairs) {
 function renderPlayers() {
   const list = $("player-list");
   list.replaceChildren();
-  for (const p of teamPlayers(index, payload.state, teamId)) {
+  for (const p of teamPlayers(index, payload.state, teamId).sort(comparePlayers)) {
     const li = document.createElement("li");
     li.appendChild(el("span", null, p.name));
     li.appendChild(genderBadges(p));
@@ -450,7 +452,7 @@ function rosterCard(team) {
   if (league) head.appendChild(el("span", "roster-league", league));
   card.appendChild(head);
   const list = el("ul", "roster-players");
-  const players = teamPlayers(index, payload.state, team.id);
+  const players = teamPlayers(index, payload.state, team.id).sort(comparePlayers);
   for (const p of players) {
     const li = el("li");
     li.appendChild(el("span", "roster-player-name", p.name));
@@ -480,7 +482,7 @@ function openOrder(fixtureId) {
   $("order-hints").textContent = ruleHints(matches);
   const wrap = $("order-matches");
   wrap.replaceChildren();
-  const players = teamPlayers(index, payload.state, teamId);
+  const players = teamPlayers(index, payload.state, teamId).sort(comparePlayers); // 男性 → 女性（docs/11）
   matches.forEach((m, i) => {
     const box = el("div", "order-match");
     const label = el("div", "match-label", m.name);
@@ -571,7 +573,7 @@ async function sendOrder() {
   pending = { key, pairsJson, requestId, at: Date.now() };
   sending = true;
   $("order-send").disabled = true;
-  $("order-send").textContent = "送信中…";
+  $("order-send-label").textContent = "送信中…";
   setMessages([]);
   try {
     const res = await submitWithRetry({ action: "submitOrder", requestId, device: "参加者", op: { fixtureId, teamId, pairs } });
@@ -597,7 +599,7 @@ async function sendOrder() {
   } finally {
     sending = false;
     $("order-send").disabled = false;
-    $("order-send").textContent = "送信する";
+    $("order-send-label").textContent = "送信する";
   }
 }
 

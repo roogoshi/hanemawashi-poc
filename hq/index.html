@@ -62,6 +62,12 @@
       <a href="../import-preview/" class="drawer-home" id="nav-import-preview" hidden>
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 14l2 2 4-4"/></svg>取込プレビュー
       </a>
+      <!-- 固定：広い画面で、メニューを左に出したままにする（端末ごとに覚える。docs/11） -->
+      <button type="button" id="nav-pin" class="drawer-pin" aria-pressed="false">
+        <svg class="ic pin-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+        <svg class="ic pin-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="M2 2l20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/></svg>
+        <span id="nav-pin-label">メニューを固定</span>
+      </button>
     </nav>
   </dialog>
 
@@ -185,10 +191,11 @@
 
     <section id="players-view" hidden>
       <div class="pl-tools">
-        <label class="pl-filter">部 <select id="pl-division"></select></label>
+        <!-- 部の切り替え：「すべて」と部ごとのボタン（オーダー画面と同じ形。docs/11） -->
+        <div id="pl-division" class="pl-chips" role="radiogroup" aria-label="部"></div>
         <input type="search" id="pl-search" class="pl-search" placeholder="チーム名・選手名で探す" aria-label="チーム名・選手名で探す">
       </div>
-      <p class="hint">当日の選手の追加・変更・削除をします。前の内容は操作履歴に残ります。別のチームに出る場合は、そのチームに追加してください。</p>
+      <p class="hint">当日の選手の追加・変更・欠場をします。前の内容は操作履歴に残ります。別のチームに出る場合は、そのチームに追加してください。</p>
       <div id="pl-teams" class="pl-teams"></div>
     </section>
 
@@ -270,7 +277,7 @@
     <form method="dialog" id="player-form">
       <h2 id="pd-title">選手の追加</h2>
       <p id="pd-team" class="hint"></p>
-      <p id="pd-removed-note" class="pd-note" hidden>この選手は削除済みです。オーダーの選択肢に出ません。</p>
+      <p id="pd-removed-note" class="pd-note" hidden>この選手は欠場済みです。オーダーの選択肢に出ません。</p>
       <div class="pd-fields">
         <label class="pd-field">名前 <input type="text" id="pd-name" class="text-input" maxlength="40" autocomplete="off"></label>
         <div class="pd-pair">
@@ -287,7 +294,7 @@
       <div class="row dlg-actions pd-actions">
         <button type="submit" value="ok" class="btn-primary">保存する</button>
         <button type="submit" value="cancel" class="btn-outline" formnovalidate>やめる</button>
-        <!-- 削除はオーダーの選択肢から外すだけ。提出済みのオーダーと履歴の名前は残り、取り消せる -->
+        <!-- 欠場はオーダーの選択肢から外すだけ。提出済みのオーダーと履歴の名前は残り、取り消せる -->
         <button type="button" id="pd-delete" class="btn-text danger-text pd-side"></button>
       </div>
     </form>

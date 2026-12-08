@@ -1,15 +1,16 @@
-// 本部の「選手」の画面（docs/05・docs/11）：チームごとの登録選手の一覧と、選手の追加・変更・削除。
-// 削除はオーダーの選択肢から外すだけ（removed の印）。IDは変えず、前の内容は操作履歴に残る。
+// 本部の「選手」の画面（docs/05・docs/11）：チームごとの登録選手の一覧と、選手の追加・変更・欠場
+// 欠場はオーダーの選択肢から外すだけ（removed の印）。IDは変えず、前の内容は操作履歴に残る。
 // 保存は app.js の runOp（GASの判定を正とする）を使う。
 import {
   GENDER_LABEL,
   allPlayers,
+  orderSettingsOf,
   divisionColor,
   playerOf,
   sortedDivisionIds,
   teamTag,
 } from "./model.js";
-import { button, compareNames, el, icon } from "./ui.js";
+import { button, compareNames, comparePlayers, el, icon } from "./ui.js";
 
 /**
  * ctx: { getIndex, getState, runOp }
@@ -19,7 +20,7 @@ export function createPlayersUi(ctx) {
   const $ = id => document.getElementById(id);
   let editing = null; // { teamId, playerId? }
 
-  $("pl-division").addEventListener("change", render);
+  $("pl-division").addEventListener("change", render); // ラジオボタンの change が上がってくる
   $("pl-search").addEventListener("input", render);
   $("player-form").addEventListener("submit", submit);
   $("pd-delete").addEventListener("click", toggleRemoved);
@@ -29,10 +30,11 @@ export function createPlayersUi(ctx) {
     const state = ctx.getState();
     if (!index) return;
     fillDivisions(index);
-    const division = $("pl-division").value;
+    const division = divisionValue();
     const query = $("pl-search").value.trim().toLowerCase();
     const players = allPlayers(index, state);
     const original = new Set((index.data.players || []).map(p => p.id));
+    const seniorAge = orderSettingsOf(index, state).seniorMaleAsFemaleAge;
     const box = $("pl-teams");
     box.replaceChildren();
     // 部ごとにまとめ、部の色を付ける。チームは名前の昇順
@@ -42,11 +44,11 @@ export function createPlayersUi(ctx) {
       if (division && team.divisionId !== division) continue;
       const members = players
         .filter(p => p.teamId === team.id)
-        .sort((a, b) => (a.registrationOrder || 0) - (b.registrationOrder || 0));
+        .sort(comparePlayers);
       if (query && !team.name.toLowerCase().includes(query) && !members.some(p => p.name.toLowerCase().includes(query))) continue;
       const key = team.divisionId || "";
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(renderTeam(index, state, team, members, original));
+      groups.get(key).push(renderTeam(index, state, team, members, original, seniorAge));
     }
     const keys = [...groups.keys()].sort((a, b) => rank(index, a) - rank(index, b));
     for (const key of keys) {
@@ -71,22 +73,35 @@ export function createPlayersUi(ctx) {
     return i < 0 ? Infinity : i;
   }
 
+  /** 部の切り替え（「すべて」と部ごと。部の色の点付き）。選んでいた部は残す */
   function fillDivisions(index) {
-    const sel = $("pl-division");
-    if (sel.options.length) return;
-    const all = document.createElement("option");
-    all.value = "";
-    all.textContent = "すべて";
-    sel.appendChild(all);
-    for (const id of sortedDivisionIds(index)) {
-      const o = document.createElement("option");
-      o.value = id;
-      o.textContent = index.divisions.get(id).name;
-      sel.appendChild(o);
+    const box = $("pl-division");
+    if (box.childElementCount) return;
+    const choices = [
+      { id: "", name: "すべて" },
+      ...sortedDivisionIds(index).map(id => ({ id, name: index.divisions.get(id).name })),
+    ];
+    for (const d of choices) {
+      const label = el("label", "pl-chip" + (d.id ? "" : " all"));
+      const input = el("input");
+      input.type = "radio";
+      input.name = "pl-division";
+      input.value = d.id;
+      input.checked = !d.id;
+      label.appendChild(input);
+      if (d.id) label.style.setProperty("--div-color", divisionColor(index, d.id));
+      label.appendChild(el("span", null, d.name));
+      box.appendChild(label);
     }
   }
 
-  function renderTeam(index, state, team, members, original) {
+  /** 選んでいる部（「すべて」は ""） */
+  function divisionValue() {
+    const checked = $("pl-division").querySelector("input:checked");
+    return checked ? checked.value : "";
+  }
+
+  function renderTeam(index, state, team, members, original, seniorAge) {
     const card = el("section", "pl-team");
     card.style.setProperty("--div-color", divisionColor(index, team.divisionId));
     const head = el("div", "pl-head");
@@ -100,11 +115,21 @@ export function createPlayersUi(ctx) {
     const ul = el("ul", "pl-list");
     for (const p of members) {
       const li = el("li", "pl-row" + (p.removed ? " removed" : ""));
-      li.appendChild(el("span", "pl-player", p.name));
-      li.appendChild(el("span", "pl-meta", [GENDER_LABEL[p.gender] || "性別未登録", Number.isInteger(p.age) ? `${p.age}歳` : ""].filter(Boolean).join("・")));
+      // 名前の下に「女性枠も可」（N歳以上の男性。オーダーの判定と同じ条件。docs/11）
+      const who = el("span", "pl-player");
+      who.appendChild(el("span", "pl-player-name", p.name));
+      const asFemale = p.gender === "male" && Number.isInteger(seniorAge) && Number.isInteger(p.age) && p.age >= seniorAge;
+      if (asFemale) who.appendChild(el("span", "pl-as-female", "女性枠も可"));
+      li.appendChild(who);
+      // 性別はオーダー画面と同じ色の印（男：青、女：赤）
+      const meta = el("span", "pl-meta");
+      const gender = p.gender === "male" || p.gender === "female" ? p.gender : "none";
+      meta.appendChild(el("span", `pl-gender ${gender}`, gender === "none" ? "性別未登録" : GENDER_LABEL[p.gender].slice(0, 1)));
+      if (Number.isInteger(p.age)) meta.appendChild(el("span", "pl-age", `${p.age}歳`));
       const changed = state.players && state.players[p.id];
-      const mark = p.removed ? "削除済み" : !original.has(p.id) ? "当日追加" : changed ? "変更あり" : "";
+      const mark = p.removed ? "当日欠場" : !original.has(p.id) ? "当日追加" : changed ? "変更あり" : "";
       if (mark) li.appendChild(el("span", "pl-mark", mark));
+      li.appendChild(meta);
       li.appendChild(button("変更", "btn-text small", () => open(index, team, p)));
       ul.appendChild(li);
     }
@@ -123,17 +148,17 @@ export function createPlayersUi(ctx) {
     $("pd-age").value = player && Number.isInteger(player.age) ? String(player.age) : "";
     const removed = Boolean(player && player.removed);
     $("pd-removed-note").hidden = !removed;
-    // 削除ボタンは変更のときだけ。削除済みなら「削除を取り消す」
+    // 欠場ボタンは変更のときだけ。当日欠場なら「欠場を取り消す」
     const del = $("pd-delete");
     del.hidden = !player;
-    del.replaceChildren(icon(removed ? "undo" : "trash"), removed ? "削除を取り消す" : "この選手を削除");
+    del.replaceChildren(icon(removed ? "undo" : "userOff"), removed ? "欠場を取り消す" : "この選手を欠場");
     del.classList.toggle("danger-text", !removed);
     $("pd-errors").replaceChildren();
     $("player-dialog").showModal();
     $("pd-name").focus();
   }
 
-  /** 入力欄の内容（保存・削除・取り消しで共通） */
+  /** 入力欄の内容（保存・欠場・取り消しで共通） */
   function formPlayer(removed) {
     const age = $("pd-age").value.trim();
     const player = {
@@ -163,12 +188,12 @@ export function createPlayersUi(ctx) {
     });
   }
 
-  /** 削除・削除の取り消し。削除は確認してから行う */
+  /** 欠場・欠場の取り消し。欠場は確認してから行う */
   async function toggleRemoved() {
     const before = current();
     if (!before) return;
     const team = ctx.getIndex().teams.get(editing.teamId);
-    // 削除・取り消しは、保存前の入力ではなく今の登録内容で行う
+    // 欠場・取り消しは、保存前の入力ではなく今の登録内容で行う
     const player = {
       id: before.id,
       teamId: before.teamId,
@@ -179,17 +204,17 @@ export function createPlayersUi(ctx) {
     };
     if (player.removed) {
       await save(player, {
-        title: "この選手を削除してよいですか？",
-        success: `「${before.name}」を削除しました。`,
+        title: "この選手を欠場にしてよいですか？",
+        success: `「${before.name}」を欠場にしました。`,
         ask: [
-          `${team?.name ?? ""}の「${before.name}」を削除します。`,
+          `${team?.name ?? ""}の「${before.name}」を欠場にします。`,
           "オーダーの選択肢に出なくなります。提出済みのオーダーと操作履歴の名前は残り、あとで取り消せます。",
         ],
       });
     } else {
       await save(player, {
-        title: "削除を取り消してよいですか？",
-        success: `「${before.name}」の削除を取り消しました。`,
+        title: "欠場を取り消してよいですか？",
+        success: `「${before.name}」の欠場を取り消しました。`,
       });
     }
   }

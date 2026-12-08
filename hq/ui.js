@@ -25,6 +25,14 @@ export function button(text, className, onClick, iconName) {
   return b;
 }
 
+const GENDER_ORDER = { male: 0, female: 1 };
+
+/** 選手の並び：男性 → 女性 → 性別未登録。同じ性別の中は登録順（docs/11） */
+export function comparePlayers(a, b) {
+  return (GENDER_ORDER[a.gender] ?? 2) - (GENDER_ORDER[b.gender] ?? 2)
+    || (a.registrationOrder || 0) - (b.registrationOrder || 0);
+}
+
 export function option(value, label, isSelected) {
   const o = document.createElement("option");
   o.value = value;
@@ -65,7 +73,12 @@ const ICON_PATHS = {
     "M20.5 22.9h.01",
   ],
   paper: ["M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5", "M9 13h6", "M9 17h4"],
-  trash: ["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 13h10l1-13", "M9 7V4h6v3"],
+  // 斜線の入った人（選手の欠場）
+  userOff: [
+    "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
+    "M4 21a8 8 0 0 1 16 0",
+    "M3 3l18 18",
+  ],
   undo: ["M9 14L4 9l5-5", "M4 9h10a6 6 0 0 1 0 12h-3"],
   // 下のツールバーの印（Lucide の形）
   flag: [
@@ -92,6 +105,11 @@ const ICON_PATHS = {
   pencil: [
     "M12 20h9",
     "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z",
+  ],
+  // 紙飛行機（オーダーの送信）
+  send: [
+    "M22 2L11 13",
+    "M22 2l-7 20-4-9-9-4z",
   ],
 };
 

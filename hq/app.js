@@ -52,7 +52,7 @@ const OP_LABEL = {
   orderPaper: "紙オーダー受領",
   orderClear: "オーダー取り消し",
   orderSettings: "オーダーの設定",
-  playerSet: "選手の追加・変更・削除",
+  playerSet: "選手の追加・変更・欠場",
   teamSet: "チームの差し替え",
   printMark: "審判用紙の印刷",
   printClear: "印刷の記録の取り消し",
@@ -240,9 +240,39 @@ function showView() {
   render();
 }
 
-/** 左のメニュー：ボタンで開き、項目・外側・Esc・×で閉じる */
+const NAV_PIN_KEY = "hanemawashi:v1:navPinned";
+// 固定できるのは広い画面だけ（狭いと表が狭くなりすぎるため）
+const NAV_PIN_MEDIA = window.matchMedia("(min-width: 1024px)");
+
+function navPinned() {
+  return document.body.classList.contains("nav-pinned");
+}
+
+/** 固定の設定と画面の幅に合わせて、メニューを左に出したままにするか、ふだんどおり閉じるか */
+function applyNavPin() {
+  const drawer = $("nav-drawer");
+  const want = localStorage.getItem(NAV_PIN_KEY) === "1";
+  const pinned = want && NAV_PIN_MEDIA.matches;
+  if (pinned !== navPinned() || pinned !== (drawer.open && !drawer.matches(":modal"))) {
+    if (drawer.open) drawer.close();
+    document.body.classList.toggle("nav-pinned", pinned);
+    if (pinned) drawer.show(); // 重ねずに出す（本文は右へずらす）
+  }
+  $("nav-pin").setAttribute("aria-pressed", String(want));
+  $("nav-pin-label").textContent = want ? "メニューの固定を外す" : "メニューを固定";
+  fitGrid();
+}
+
+/** 左のメニュー：ボタンで開き、項目・外側・Esc・×で閉じる。固定しているときは閉じない */
 function bindNav() {
   const drawer = $("nav-drawer");
+  $("nav-pin").addEventListener("click", () => {
+    const want = localStorage.getItem(NAV_PIN_KEY) === "1";
+    localStorage.setItem(NAV_PIN_KEY, want ? "0" : "1");
+    applyNavPin();
+  });
+  NAV_PIN_MEDIA.addEventListener("change", applyNavPin);
+  applyNavPin();
   // 取込プレビューは手元の開発サーバーだけにあるので、手元で開いたときだけメニューに出す
   $("nav-import-preview").hidden = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   $("nav-open").addEventListener("click", () => {
@@ -262,6 +292,7 @@ function bindNav() {
 
 function closeNav() {
   const drawer = $("nav-drawer");
+  if (navPinned()) return;
   if (drawer.open) drawer.close();
 }
 
@@ -618,8 +649,8 @@ function renderLog() {
       const after = entry.detail.after || playerOf(index, state, entry.detail.playerId) || {};
       const team = index.teams.get(entry.detail.teamId)?.name ?? entry.detail.teamId;
       const what = !entry.detail.before ? "追加"
-        : after.removed && !entry.detail.before.removed ? "削除"
-        : !after.removed && entry.detail.before.removed ? "削除の取り消し"
+        : after.removed && !entry.detail.before.removed ? "欠場"
+        : !after.removed && entry.detail.before.removed ? "欠場の取り消し"
         : "変更";
       text += `${team} ${after.name ?? ""}（${what}）`;
     }

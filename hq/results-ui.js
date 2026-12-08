@@ -731,8 +731,14 @@ export function createResultsUi(ctx) {
     );
     if (fs.result) sub.appendChild(document.createTextNode(`　前回の入力 ${ctx.clockText(fs.result.at)}`));
     $("rd-rules").textContent = `${rules.games}ゲーム（${Math.ceil(rules.games / 2)}ゲーム先取）・${rules.points}点${rules.cap > rules.points ? `・${rules.points - 1}オールからは2点差・${rules.cap}点で打ち切り` : ""}`;
-    $("rd-team-0").textContent = index.teams.get(teams[0])?.name ?? "";
-    $("rd-team-1").textContent = index.teams.get(teams[1])?.name ?? "";
+    // チーム名の頭に部の色の点（docs/11）
+    teams.slice(0, 2).forEach((id, i) => {
+      const team = index.teams.get(id);
+      const node = $(`rd-team-${i}`);
+      node.textContent = team?.name ?? "";
+      if (team?.divisionId) node.style.setProperty("--div-color", divisionColor(index, team.divisionId));
+      else node.style.removeProperty("--div-color");
+    });
     const matches = orderMatchesFor(index, state, fixtureId);
     const saved = fs.result ? fs.result.matches : [];
     const box = $("rd-matches");
