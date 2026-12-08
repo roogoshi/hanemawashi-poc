@@ -1,5 +1,12 @@
 // 本部の画面で共通に使う小さな部品（要素・印・ボタン・選択肢・名前の並べ替え）。
 // 画面の決まりや保存の処理は持たない。
+// config.js は公開先ごとに違う（本番用には TITLE_PREFIX がない）ので、名前を決め打ちせずにまとめて読む
+import * as config from "./config.js";
+
+/** タブの名前。開発用の公開先だけ頭に印（config.js の TITLE_PREFIX）を付ける */
+export function pageTitle(text) {
+  return `${config.TITLE_PREFIX || ""}${text}`;
+}
 
 /** 名前の比べ方（日本語の並び。「2部」と「10部」は数として比べる） */
 export function compareNames(a, b) {

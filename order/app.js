@@ -26,7 +26,7 @@ import {
 } from "../hq/model.js";
 import { DEFAULT_GAS_URL } from "../hq/config.js";
 import { GasError, callGas } from "../hq/store.js";
-import { comparePlayers, icon } from "../hq/ui.js";
+import { comparePlayers, icon, pageTitle } from "../hq/ui.js";
 
 const KEY_PREFIX = "hanemawashi:v1:order";
 const KEY_PUBLIC = `${KEY_PREFIX}:public`;
@@ -127,7 +127,7 @@ function setPayload(next) {
   payload = next;
   index = buildIndex(next.data);
   $("event-name").textContent = next.data.tournament && next.data.tournament.name ? next.data.tournament.name : "";
-  document.title = `オーダー提出 ${$("event-name").textContent}`.trim();
+  document.title = pageTitle(`オーダー提出 ${$("event-name").textContent}`.trim());
 }
 
 function showLoadError(message) {

@@ -5,7 +5,7 @@ import {
   validateAgainstSchema,
   validateSemantics,
 } from "../shared/operations-validate.js";
-import { el, icon, option } from "./ui.js";
+import { el, icon, option, pageTitle } from "./ui.js";
 import {
   PROGRESS,
   PROGRESS_LABEL,
@@ -227,7 +227,7 @@ function showView() {
   closeNav();
   if (!index) return;
   $("view-name").textContent = VIEW_NAME[view];
-  document.title = `はねまわし 本部 ${VIEW_NAME[view]}`;
+  document.title = pageTitle(`はねまわし 本部 ${VIEW_NAME[view]}`);
   closeEditMenu();
   $("board").hidden = view !== "timetable";
   $("players-view").hidden = view !== "players";
