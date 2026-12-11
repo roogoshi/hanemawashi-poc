@@ -25,6 +25,7 @@ import {
   validateOrder,
 } from "../hq/model.js";
 import { DEFAULT_GAS_URL } from "../hq/config.js";
+import * as config from "../hq/config.js"; // DOCUMENTS は書いていない公開先もあるので、名前で読み込まない
 import { GasError, callGas } from "../hq/store.js";
 import { comparePlayers, icon, pageTitle } from "../hq/ui.js";
 
@@ -57,6 +58,8 @@ function boot() {
   $("tab-fixtures").addEventListener("click", () => switchTab("fixtures"));
   $("tab-players").addEventListener("click", () => switchTab("players"));
   $("tab-roster").addEventListener("click", () => switchTab("roster"));
+  $("tab-docs").addEventListener("click", () => switchTab("docs"));
+  $("tab-docs").hidden = !documents().length;
   $("roster-more").addEventListener("click", () => {
     rosterAll = true;
     renderRoster();
@@ -255,13 +258,42 @@ function showTeamView() {
 
 function switchTab(tab) {
   activeTab = tab;
-  for (const name of ["fixtures", "players", "roster"]) {
+  if (tab === "docs" && !documents().length) tab = activeTab = "fixtures";
+  for (const name of ["fixtures", "players", "roster", "docs"]) {
     $(`tab-${name}`).setAttribute("aria-selected", String(name === tab));
     $(`panel-${name}`).hidden = name !== tab;
   }
   if (tab === "fixtures") renderFixtures();
   else if (tab === "players") renderPlayers();
+  else if (tab === "docs") renderDocs();
   else renderRoster();
+}
+
+/** 「資料」のPDF（config.js の DOCUMENTS。名前のないものは外す） */
+function documents() {
+  const list = Array.isArray(config.DOCUMENTS) ? config.DOCUMENTS : [];
+  return list.filter(d => d && typeof d.title === "string" && d.title.trim());
+}
+
+function renderDocs() {
+  const list = $("doc-list");
+  list.replaceChildren();
+  for (const d of documents()) {
+    const li = el("li", "doc-item");
+    li.appendChild(el("span", "doc-title", d.title.trim()));
+    const url = typeof d.url === "string" ? d.url.trim() : "";
+    if (/^https:\/\//.test(url)) {
+      const a = el("a", "btn-outline btn-small btn-icon doc-open", "PDFを開く");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.prepend(icon("paper"));
+      li.appendChild(a);
+    } else {
+      li.appendChild(el("span", "muted small", "準備中"));
+    }
+    list.appendChild(li);
+  }
 }
 
 function teamFixtures() {

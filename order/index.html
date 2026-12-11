@@ -58,6 +58,7 @@
         <button type="button" role="tab" class="tab" id="tab-fixtures" aria-selected="true" aria-controls="panel-fixtures">対戦一覧</button>
         <button type="button" role="tab" class="tab" id="tab-players" aria-selected="false" aria-controls="panel-players">登録選手</button>
         <button type="button" role="tab" class="tab" id="tab-roster" aria-selected="false" aria-controls="panel-roster">選手一覧</button>
+        <button type="button" role="tab" class="tab" id="tab-docs" aria-selected="false" aria-controls="panel-docs" hidden>資料</button>
       </div>
       <div class="refresh-row">
         <span id="loaded-at" class="muted small"></span>
@@ -79,6 +80,10 @@
       <div id="panel-roster" role="tabpanel" aria-labelledby="tab-roster" hidden>
         <div id="roster" class="roster"></div>
         <button type="button" id="roster-more" class="btn-outline roster-more" hidden>ほかの部も見る</button>
+      </div>
+      <!-- 資料：hq/config.js の DOCUMENTS のPDF。押すと新しいタブで開く -->
+      <div id="panel-docs" role="tabpanel" aria-labelledby="tab-docs" hidden>
+        <ul id="doc-list" class="doc-list"></ul>
       </div>
     </section>
   </main>
