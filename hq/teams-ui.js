@@ -110,7 +110,7 @@ export function createTeamsUi(ctx) {
         || compareNames(a.name, b.name));
       for (const team of teams) {
         const rank = ranks.get(team.id);
-        group.appendChild(option(team.id, `${team.name}（${teamTag(index, team)}${rank ? ` ${rank}位` : ""}）`));
+        group.appendChild(option(team.id, `（${teamTag(index, team)}${rank ? ` ${rank}位` : ""}）${team.name}`));
       }
       sel.appendChild(group);
     }
